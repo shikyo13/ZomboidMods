@@ -1,9 +1,9 @@
-name=Barricades, Doors, Windows, and Vehicles Hurt Zombies [B42]
+name=Barricades, Doors, Windows, and Vehicles Hurt Zombies [Build 42]
 id=BarricadesHurtZombiesB42
-version=2.2.4
-description=Zombies take damage when attacking barricades, doors, windows, and vehicles. Features material-based damage multipliers and full sandbox configurability. A Build 42 fork of Brightex's Barricades Hurt Zombies mod.
-versionMin=42.0
+workshopID=3402208866
+version=2.3.0
+description=Conservative configurable damage from zombie attacks. Barricades only by default; optional player-built/moved, all-object, modded-defense, and occupied-vehicle modes. Build 42; singleplayer checks on 42.21.0. Original mod by Brightex; continued development by ZeroTheAbsolute.
+versionMin=42.20.2
 author=ZeroTheAbsolute
 url=https://github.com/shikyo13/ZomboidMods
-workshopID=3402208866
 poster=poster.png

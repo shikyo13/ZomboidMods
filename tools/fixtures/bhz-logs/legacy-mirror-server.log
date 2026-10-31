@@ -1,0 +1,2 @@
+BHZDebug sessionStart ts=10 version=2.2.5 pz=42.20.2 side=server logLevel=5 file=Lua/BHZDebug-server.log
+ts=20 [BHZCore/Thump] CALC thump side=server zombie=90 event=WorldSoundServerThumpPacket hp=1.950 hpAfter=1.900 damage=0.0500 target=[IsoWindow sprite=fixture pos=700,800,0]

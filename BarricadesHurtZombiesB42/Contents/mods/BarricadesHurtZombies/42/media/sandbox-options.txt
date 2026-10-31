@@ -23,8 +23,8 @@ option BarricadesHurtZombies.VehicleBaseDamage
 option BarricadesHurtZombies.DamageMode
 {
     type = enum,
-    numValues = 3,
-    default = 1,
+    numValues = 6,
+    default = 5,
     page = BarricadesHurtZombies,
     translation = BarricadesHurtZombies_DamageMode,
 }
@@ -77,6 +77,14 @@ option BarricadesHurtZombies.ReinforcedMultiplier
     default = 2.0,
     page = BarricadesHurtZombies,
     translation = BarricadesHurtZombies_ReinforcedMultiplier,
+}
+
+option BarricadesHurtZombies.ScaleByToughness
+{
+    type = boolean,
+    default = false,
+    page = BarricadesHurtZombies,
+    translation = BarricadesHurtZombies_ScaleByToughness,
 }
 
 option BarricadesHurtZombies.BloodEffects

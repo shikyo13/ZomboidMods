@@ -1,0 +1,2 @@
+BHZDebug continuation schemaVersion=3 ts=30081 sessionId=session-server-checkpoint runtimeId=server-checkpoint worldId=world-server-checkpoint segment=3 file=Lua/BHZDebug-server-part3.log
+ts=30090 [BHZCore/Authority] STRUCTURE_SIGNAL schemaVersion=3 runtimeId=server-checkpoint worldId=world-server-checkpoint signalId=world-server-checkpoint:structure:2 side=server family=client_direct decision=skip_filtered reason=damage_mode_disabled correlationKey=92:1,1,0 ownerPresent=false

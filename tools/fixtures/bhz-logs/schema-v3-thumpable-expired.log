@@ -1,0 +1,13 @@
+BHZDebug sessionStart schemaVersion=3 ts=26000 sessionId=session-pair-expired runtimeId=server-pair-expired worldId=world-pair-expired segment=1 configRevision=1 version=2.2.7 pz=42.20.2 role=server side=server logLevel=5 file=Lua/BHZDebug-server.log reason=world_load
+ts=26001 [BHZCore/Environment] schemaVersion=3 pz=42.20.2 bhz=2.2.7 side=server
+ts=26002 [BHZCore/Sandbox] BHZ BaseDamage=18 VehicleBaseDamage=15 DamageMode=1
+ts=26003 [BHZCore/ZombieLore] Toughness=2 Speed=2
+ts=26004 [BHZCore/Mods] count=1 activeMods=[BarricadesHurtZombies]
+ts=26005 [BHZCore/Config] schemaVersion=3 configRevision=1 side=server base=18.00 mode=1
+ts=26006 [BHZCore/Events] schemaVersion=3 registered onWorldSound=true onTick=true onServerCommand=true
+ts=26010 [BHZCore/Authority] THUMPABLE_PAIR_WAIT schemaVersion=3 runtimeId=server-pair-expired worldId=world-pair-expired pairId=world-pair-expired:structure:1 firstSignalId=world-pair-expired:structure:1 correlationKey=world-pair-expired:thumpablePair:81:500:600:0 structureCorrelationKey=81:500:600:0:IsoThumpable firstTick=10 action=await_pair severity=DEBUG
+ts=28020 [BHZCore/Authority] THUMPABLE_PAIR_EXPIRED schemaVersion=3 runtimeId=server-pair-expired worldId=world-pair-expired pairId=world-pair-expired:structure:1 firstSignalId=world-pair-expired:structure:1 correlationKey=world-pair-expired:thumpablePair:81:500:600:0 ageTicks=121 ageMs=2010 action=skip_damage severity=WARN
+ts=28030 [BHZCore/Damage] HIT_APPLY schemaVersion=3 runtimeId=server-pair-expired worldId=world-pair-expired hitId=world-pair-expired:structure:2 signalId=world-pair-expired:structure:2 side=server zombie=82 eventCount=1 eventCountModel=per_callback
+ts=28031 [BHZCore/Damage] HEALTH_VERIFY schemaVersion=3 runtimeId=server-pair-expired worldId=world-pair-expired hitId=world-pair-expired:structure:2 zombie=82 checkpoint=next_tick expected=1.82 observed=1.82 status=matched
+ts=28091 [BHZCore/Damage] HEALTH_VERIFY schemaVersion=3 runtimeId=server-pair-expired worldId=world-pair-expired hitId=world-pair-expired:structure:2 zombie=82 checkpoint=retention expected=1.82 observed=1.82 status=matched
+BHZDebug sessionEnd schemaVersion=3 ts=28100 runtimeId=server-pair-expired worldId=world-pair-expired reason=main_menu

@@ -1,0 +1,10 @@
+BHZDebug sessionStart schemaVersion=3 ts=22000 sessionId=session-health-incomplete runtimeId=sp-health-incomplete worldId=world-health-incomplete segment=1 configRevision=1 version=2.2.7 pz=42.20.2 role=sp side=sp logLevel=5 file=Lua/BHZDebug-sp.log reason=world_load
+ts=22001 [BHZCore/Environment] schemaVersion=3 pz=42.20.2 bhz=2.2.7 side=sp
+ts=22002 [BHZCore/Sandbox] BHZ BaseDamage=18 VehicleBaseDamage=15 DamageMode=1
+ts=22003 [BHZCore/ZombieLore] Toughness=2 Speed=2
+ts=22004 [BHZCore/Mods] count=1 activeMods=[BarricadesHurtZombies]
+ts=22005 [BHZCore/Config] schemaVersion=3 configRevision=1 side=sp base=18.00 mode=1
+ts=22006 [BHZCore/Events] schemaVersion=3 registered onWorldSound=true onTick=true
+ts=22010 [BHZCore/Damage] HIT_APPLY schemaVersion=3 runtimeId=sp-health-incomplete worldId=world-health-incomplete hitId=world-health-incomplete:structure:1 signalId=world-health-incomplete:structure:1 side=sp zombie=72 eventCount=1 eventCountModel=per_callback
+ts=22011 [BHZCore/Damage] HEALTH_VERIFY schemaVersion=3 runtimeId=sp-health-incomplete worldId=world-health-incomplete hitId=world-health-incomplete:structure:1 zombie=72 checkpoint=next_tick expected=1.82 observed=1.82 status=matched
+BHZDebug sessionEnd schemaVersion=3 ts=22020 runtimeId=sp-health-incomplete worldId=world-health-incomplete reason=main_menu

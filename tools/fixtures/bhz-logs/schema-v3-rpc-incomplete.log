@@ -1,0 +1,12 @@
+BHZDebug sessionStart schemaVersion=3 ts=21000 sessionId=session-rpc-incomplete runtimeId=client-rpc-incomplete worldId=world-rpc-incomplete segment=1 configRevision=1 version=2.2.7 pz=42.20.2 role=client side=client logLevel=5 file=Lua/BHZDebug-client.log reason=world_load
+ts=21001 [BHZCore/Environment] schemaVersion=3 pz=42.20.2 bhz=2.2.7 side=client
+ts=21002 [BHZCore/Sandbox] BHZ BaseDamage=18 VehicleBaseDamage=15 DamageMode=1
+ts=21003 [BHZCore/ZombieLore] Toughness=2 Speed=2
+ts=21004 [BHZCore/Mods] count=1 activeMods=[BarricadesHurtZombies]
+ts=21005 [BHZCore/Config] schemaVersion=3 configRevision=1 side=client base=18.00 mode=1
+ts=21006 [BHZCore/Events] schemaVersion=3 registered onWorldSound=true onTick=true onClientCommand=true
+ts=21010 [BHZCore/Damage] HIT_APPLY schemaVersion=3 runtimeId=client-rpc-incomplete worldId=world-rpc-incomplete hitId=world-rpc-incomplete:structure:1 signalId=world-rpc-incomplete:structure:1 side=client zombie=71 eventCount=1 eventCountModel=per_callback
+ts=21011 [BHZCore/MP] RPC_SEND schemaVersion=3 runtimeId=client-rpc-incomplete worldId=world-rpc-incomplete hitId=world-rpc-incomplete:structure:1 clientHitSeq=1 side=client zombie=71 targetHp=1.82 dmg=0.18 src=thump
+ts=21012 [BHZCore/Damage] HEALTH_VERIFY schemaVersion=3 runtimeId=client-rpc-incomplete worldId=world-rpc-incomplete hitId=world-rpc-incomplete:structure:1 zombie=71 checkpoint=next_tick expected=1.82 observed=1.82 status=matched
+ts=21072 [BHZCore/Damage] HEALTH_VERIFY schemaVersion=3 runtimeId=client-rpc-incomplete worldId=world-rpc-incomplete hitId=world-rpc-incomplete:structure:1 zombie=71 checkpoint=retention expected=1.82 observed=1.82 status=matched
+BHZDebug sessionEnd schemaVersion=3 ts=21080 runtimeId=client-rpc-incomplete worldId=world-rpc-incomplete reason=disconnect

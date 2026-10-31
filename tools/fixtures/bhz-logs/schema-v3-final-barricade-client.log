@@ -1,0 +1,13 @@
+BHZDebug sessionStart schemaVersion=3 ts=46000 sessionId=session-final-barricade-client runtimeId=client-final-barricade worldId=world-final-barricade-client segment=1 configRevision=1 version=2.2.7 pz=42.20.2 role=client side=client logLevel=5 file=Lua/BHZDebug-client.log reason=world_load
+ts=46001 [BHZCore/Environment] schemaVersion=3 pz=42.20.2 bhz=2.2.7 side=client
+ts=46002 [BHZCore/Sandbox] BHZ BaseDamage=18 VehicleBaseDamage=15 DamageMode=1
+ts=46003 [BHZCore/ZombieLore] Toughness=2 Speed=2
+ts=46004 [BHZCore/Mods] count=1 activeMods=[BarricadesHurtZombies]
+ts=46005 [BHZCore/Config] schemaVersion=3 configRevision=1 side=client base=18.00 vehicleBase=15.00 mode=1
+ts=46006 [BHZCore/Events] schemaVersion=3 registered onLoad=true onWorldSound=true onZombieUpdate=true onTick=true onServerCommand=true
+ts=46010 [BHZCore/Authority] STRUCTURE_SIGNAL schemaVersion=3 runtimeId=client-final-barricade worldId=world-final-barricade-client signalId=world-final-barricade-client:structure:1 side=client family=client_direct decision=apply_local reason=owning_client_direct correlationKey=120|700,800,0 ownerPresent=true
+ts=46011 [BHZCore/Damage] HIT_APPLY schemaVersion=3 runtimeId=client-final-barricade worldId=world-final-barricade-client hitId=world-final-barricade-client:structure:1 signalId=world-final-barricade-client:structure:1 side=client zombie=120 eventCount=1 eventCountModel=per_callback
+ts=46012 [BHZCore/MP] RPC_SEND schemaVersion=3 runtimeId=client-final-barricade worldId=world-final-barricade-client hitId=world-final-barricade-client:structure:1 clientHitSeq=1 routeSeq=none side=client zombie=120 targetHp=1.82 dmg=0.18 src=thump
+ts=46013 [BHZCore/Damage] HEALTH_VERIFY schemaVersion=3 runtimeId=client-final-barricade worldId=world-final-barricade-client hitId=world-final-barricade-client:structure:1 zombie=120 checkpoint=next_tick expected=1.82 observed=1.82 status=matched
+ts=46073 [BHZCore/Damage] HEALTH_VERIFY schemaVersion=3 runtimeId=client-final-barricade worldId=world-final-barricade-client hitId=world-final-barricade-client:structure:1 zombie=120 checkpoint=retention expected=1.82 observed=1.82 status=matched
+BHZDebug sessionEnd schemaVersion=3 ts=46080 runtimeId=client-final-barricade worldId=world-final-barricade-client reason=disconnect

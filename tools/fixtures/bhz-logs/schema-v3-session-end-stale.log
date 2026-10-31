@@ -1,0 +1,2 @@
+BHZDebug continuation schemaVersion=3 ts=6172 sessionId=session-rotation runtimeId=sp-rotation worldId=world-rotation segment=4 file=Lua/BHZDebug-sp-part4.log
+ts=6180 [BHZCore/Config] RUNTIME_REFRESH schemaVersion=3 runtimeId=sp-rotation worldId=world-rotation side=sp base=18.00 vehicleBase=15.00 mode=1 severity=DEBUG

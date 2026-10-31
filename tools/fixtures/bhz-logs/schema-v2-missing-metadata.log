@@ -1,0 +1,6 @@
+BHZDebug sessionStart ts=4000 schemaVersion=2 role=server version=2.2.6 pz=42.20.2 logLevel=4 file=Lua/BHZDebug-server.log
+Format: ts=<getTimestampMs> [BHZCore/<category>] <message>
+ts=4001 [BHZCore/Environment] schemaVersion=2 sessionId=session-b role=server pz=42.20.2 bhz=2.2.6
+ts=4002 [BHZCore/Sandbox] BHZ BaseDamage=5 VehicleBaseDamage=15 DamageMode=1
+ts=4003 [BHZCore/ZombieLore] Toughness=2 Speed=2
+ts=4004 [BHZCore/Events] schemaVersion=2 onWorldSound=true onServerCommand=true

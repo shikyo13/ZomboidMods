@@ -1,0 +1,24 @@
+BHZDebug sessionStart schemaVersion=3 ts=35000 sessionId=session-route-collision runtimeId=server-route-collision worldId=world-route-a segment=1 configRevision=1 version=2.2.7 pz=42.20.2 role=server side=server logLevel=5 file=Lua/BHZDebug-server.log reason=world_load
+ts=35001 [BHZCore/Environment] schemaVersion=3 pz=42.20.2 bhz=2.2.7 side=server
+ts=35002 [BHZCore/Sandbox] BHZ BaseDamage=18 VehicleBaseDamage=15 DamageMode=1
+ts=35003 [BHZCore/ZombieLore] Toughness=2 Speed=2
+ts=35004 [BHZCore/Mods] count=1 activeMods=[BarricadesHurtZombies]
+ts=35005 [BHZCore/Config] schemaVersion=3 configRevision=1 side=server base=18.00 mode=1
+ts=35006 [BHZCore/Events] schemaVersion=3 registered onWorldSound=true onTick=true
+ts=35010 [BHZCore/MP] SERVER_ROUTE_SEND schemaVersion=3 runtimeId=server-route-collision worldId=world-route-a hitId=world-route-a:structure:1 zombie=99 seq=1 dmg=0.1800 ownerPlayer=p1 src=thump severity=DEBUG
+ts=35011 [BHZCore/Damage] HIT_APPLY schemaVersion=3 runtimeId=server-route-collision worldId=world-route-a hitId=world-route-a:structure:unrelated signalId=world-route-a:structure:unrelated side=server zombie=100 eventCount=1 eventCountModel=per_callback
+ts=35012 [BHZCore/Damage] HEALTH_VERIFY schemaVersion=3 runtimeId=server-route-collision worldId=world-route-a hitId=world-route-a:structure:unrelated zombie=100 checkpoint=next_tick expected=1.82 observed=1.82 status=matched
+ts=35072 [BHZCore/Damage] HEALTH_VERIFY schemaVersion=3 runtimeId=server-route-collision worldId=world-route-a hitId=world-route-a:structure:unrelated zombie=100 checkpoint=retention expected=1.82 observed=1.82 status=matched
+BHZDebug sessionEnd schemaVersion=3 ts=35080 runtimeId=server-route-collision worldId=world-route-a reason=world_reload
+BHZDebug sessionStart schemaVersion=3 ts=36000 sessionId=session-route-collision runtimeId=server-route-collision worldId=world-route-b segment=1 configRevision=2 version=2.2.7 pz=42.20.2 role=server side=server logLevel=5 file=Lua/BHZDebug-server.log reason=world_change
+ts=36001 [BHZCore/Environment] schemaVersion=3 pz=42.20.2 bhz=2.2.7 side=server
+ts=36002 [BHZCore/Sandbox] BHZ BaseDamage=18 VehicleBaseDamage=15 DamageMode=1
+ts=36003 [BHZCore/ZombieLore] Toughness=2 Speed=2
+ts=36004 [BHZCore/Mods] count=1 activeMods=[BarricadesHurtZombies]
+ts=36005 [BHZCore/Config] schemaVersion=3 configRevision=2 side=server base=18.00 mode=1
+ts=36006 [BHZCore/Events] schemaVersion=3 registered onWorldSound=true onTick=true
+ts=36010 [BHZCore/MP] SERVER_ROUTE_ALREADY_OBSERVED_AFTER_AUTH_RETURN schemaVersion=3 runtimeId=server-route-collision worldId=world-route-b hitId=world-route-b:structure:1 key=99:1 dmg=0.1800 hp=1.8200 targetHp=1.8200 severity=DEBUG
+ts=36011 [BHZCore/Damage] HIT_APPLY schemaVersion=3 runtimeId=server-route-collision worldId=world-route-b hitId=world-route-b:structure:unrelated signalId=world-route-b:structure:unrelated side=server zombie=101 eventCount=1 eventCountModel=per_callback
+ts=36012 [BHZCore/Damage] HEALTH_VERIFY schemaVersion=3 runtimeId=server-route-collision worldId=world-route-b hitId=world-route-b:structure:unrelated zombie=101 checkpoint=next_tick expected=1.82 observed=1.82 status=matched
+ts=36072 [BHZCore/Damage] HEALTH_VERIFY schemaVersion=3 runtimeId=server-route-collision worldId=world-route-b hitId=world-route-b:structure:unrelated zombie=101 checkpoint=retention expected=1.82 observed=1.82 status=matched
+BHZDebug sessionEnd schemaVersion=3 ts=36080 runtimeId=server-route-collision worldId=world-route-b reason=main_menu

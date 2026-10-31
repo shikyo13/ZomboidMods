@@ -1,0 +1,13 @@
+BHZDebug sessionStart schemaVersion=3 ts=45000 sessionId=session-thump-ambiguous runtimeId=listen-thump-ambiguous worldId=world-thump-ambiguous segment=1 configRevision=1 version=2.2.7 pz=42.20.2 role=listen side=listen logLevel=5 file=Lua/BHZDebug-listen.log reason=world_load
+ts=45001 [BHZCore/Environment] schemaVersion=3 pz=42.20.2 bhz=2.2.7 side=listen
+ts=45002 [BHZCore/Sandbox] BHZ BaseDamage=18 VehicleBaseDamage=15 DamageMode=1
+ts=45003 [BHZCore/ZombieLore] Toughness=2 Speed=2
+ts=45004 [BHZCore/Mods] count=1 activeMods=[BarricadesHurtZombies]
+ts=45005 [BHZCore/Config] schemaVersion=3 configRevision=1 side=listen base=18.00 vehicleBase=15.00 mode=1
+ts=45006 [BHZCore/Events] schemaVersion=3 registered onLoad=true onWorldSound=true onZombieUpdate=true onTick=true onClientCommand=true onServerCommand=true
+ts=45010 [BHZCore/Authority] STRUCTURE_SIGNAL schemaVersion=3 runtimeId=listen-thump-ambiguous worldId=world-thump-ambiguous signalId=world-thump-ambiguous:structure:1 side=listen family=client_direct decision=apply_local reason=listen_authority correlationKey=114|500,600,0 ownerPresent=true
+ts=45011 [BHZCore/Damage] HIT_APPLY schemaVersion=3 runtimeId=listen-thump-ambiguous worldId=world-thump-ambiguous hitId=world-thump-ambiguous:structure:1 signalId=world-thump-ambiguous:structure:1 side=listen zombie=114 eventCount=1 eventCountModel=per_callback
+ts=45012 [BHZCore/Damage] HEALTH_VERIFY schemaVersion=3 runtimeId=listen-thump-ambiguous worldId=world-thump-ambiguous hitId=world-thump-ambiguous:structure:1 zombie=114 checkpoint=next_tick expected=1.82 observed=1.82 status=matched
+ts=45072 [BHZCore/Damage] HEALTH_VERIFY schemaVersion=3 runtimeId=listen-thump-ambiguous worldId=world-thump-ambiguous hitId=world-thump-ambiguous:structure:1 zombie=114 checkpoint=retention expected=1.82 observed=1.82 status=matched
+ts=45075 [BHZCore/Authority] THUMPABLE_PAIR_AMBIGUOUS schemaVersion=3 runtimeId=listen-thump-ambiguous worldId=world-thump-ambiguous secondSignalId=world-thump-ambiguous:structure:4 correlationKey=world-thump-ambiguous:thumpablePair:115:500:600:0 pendingCount=2 targetTokens=[world-thump-ambiguous:structure:2:target,world-thump-ambiguous:structure:3:target] reason=missing_second_target action=skip_damage severity=WARN
+BHZDebug sessionEnd schemaVersion=3 ts=45080 runtimeId=listen-thump-ambiguous worldId=world-thump-ambiguous reason=main_menu

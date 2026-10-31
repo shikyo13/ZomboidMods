@@ -1,0 +1,6 @@
+BHZDebug sessionStart schemaVersion=3 ts=6000 sessionId=session-rotation runtimeId=sp-rotation worldId=world-rotation segment=1 configRevision=1 version=2.2.7 pz=42.20_ffe7a8a4b1 role=sp side=sp logLevel=5 file=Lua/BHZDebug-sp.log reason=world_load
+Format: ts=<getTimestampMs> [BHZCore/<category>] EVENT key=value ...
+ts=6001 [BHZCore/Session] SNAPSHOT schemaVersion=3 snapshotSerial=1 reason=world_load sessionId=session-rotation runtimeId=sp-rotation worldId=world-rotation configRevision=1 role=sp
+ts=6002 [BHZCore/Environment] schemaVersion=3 pz=42.20_ffe7a8a4b1 bhz=2.2.7 side=sp isClient=false isServer=false debugFile=Lua/BHZDebug-sp.log
+ts=6003 [BHZCore/Sandbox] BHZ BaseDamage=18 VehicleBaseDamage=15 DamageMode=1
+ts=6004 [BHZCore/ZombieLore] Toughness=2 Speed=2

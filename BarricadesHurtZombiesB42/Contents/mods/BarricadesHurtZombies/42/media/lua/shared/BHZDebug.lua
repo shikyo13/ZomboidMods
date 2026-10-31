@@ -9,7 +9,7 @@
         BHZDebug.printNearbyZombies()   -- List zombies within 3 tiles
         BHZDebug.printNearbyVehicles()  -- List vehicles within 5 tiles
         BHZDebug.printMaterialInfo()    -- Show material type of nearby thumpables
-        BHZDebug.printCooldowns()       -- Dump cooldown table state
+        BHZDebug.printPipelineState()   -- Explain active hit and MP paths
 --]]
 
 BHZDebug = {}
@@ -29,13 +29,16 @@ function BHZDebug.printConfig()
 
     local sv = SandboxVars.BarricadesHurtZombies
     print("=== BHZ Configuration ===")
-    print("  BaseDamage: " .. tostring(sv.BaseDamage) .. "%")
-    print("  VehicleBaseDamage: " .. tostring(sv.VehicleBaseDamage) .. "%")
+    print("  BaseDamage: " .. tostring(sv.BaseDamage) .. " (value / 100 fixed HP before multipliers)")
+    print("  VehicleBaseDamage: " .. tostring(sv.VehicleBaseDamage) .. " (value / 100 fixed HP before multipliers)")
     print("  DamageMode: " .. tostring(sv.DamageMode))
 
-    local modeNames = { [1] = "Normal (structures and vehicles)", [2] = "All objects", [3] = "Disabled" }
+    local modeNames = { [1] = "Normal (structures and vehicles)", [2] = "All objects",
+        [3] = "Disabled", [4] = "Player-built and moved only",
+        [5] = "Barricades only", [6] = "Modded defenses only" }
     print("  DamageMode meaning: " .. (modeNames[sv.DamageMode] or "Unknown"))
 
+    print("  ScaleByToughness: " .. tostring(sv.ScaleByToughness == true))
     print("  MetalMultiplier: " .. tostring(sv.MetalMultiplier) .. "x")
     print("  MetalHeavyMultiplier: " .. tostring(sv.MetalHeavyMultiplier) .. "x")
     print("  LightSpikeMultiplier: " .. tostring(sv.LightSpikeMultiplier) .. "x")
@@ -77,7 +80,7 @@ function BHZDebug.printNearbyZombies()
         return
     end
 
-    local px, py, pz = player:getX(), player:getY(), player:getZ()
+    local px, py, pz = math.floor(player:getX()), math.floor(player:getY()), math.floor(player:getZ())
     local count = 0
     local radius = 3
 
@@ -117,9 +120,14 @@ function BHZDebug.printNearbyZombies()
                                 end
                             end
 
+                            local vehicleMarker = "unavailable"
+                            if obj.getBumpFallType then
+                                local okMarker, marker = pcall(obj.getBumpFallType, obj)
+                                if okMarker then vehicleMarker = tostring(marker) end
+                            end
                             print(string.format(
-                                "  #%d: id=%d hp=%.3f alive=%s state=%s target=%s pos=(%.1f,%.1f)",
-                                count, id, hp, tostring(alive), state, targetStr,
+                                "  #%d: id=%d hp=%.3f alive=%s state=%s vehicleMarker=%s target=%s pos=(%.1f,%.1f)",
+                                count, id, hp, tostring(alive), state, vehicleMarker, targetStr,
                                 obj:getX(), obj:getY()
                             ))
                         end
@@ -204,12 +212,11 @@ function BHZDebug.printNearbyVehicles()
                 ))
 
                 -- List damageable parts
-                local parts = v:getParts()
-                if parts then
-                    local partCount = parts:size()
+                local okPartCount, partCount = pcall(v.getPartCount, v)
+                if okPartCount and partCount then
                     local partNames = {}
                     for j = 0, partCount - 1 do
-                        local part = parts:get(j)
+                        local part = v:getPartByIndex(j)
                         if part then
                             local pid = part:getId()
                             if pid then
@@ -230,6 +237,63 @@ function BHZDebug.printNearbyVehicles()
     end
     print("Total: " .. count .. " vehicles")
     print("========================")
+end
+
+local SOUND_PREFIX_MATERIAL = {
+    WoodDoor = "WOOD", MetalDoor = "METAL", PrisonMetalDoor = "METAL_HEAVY",
+    MetalGate = "METAL", MetalPoleGate = "METAL", MetalPoleGateDouble = "METAL",
+    GarageDoor = "METAL_HEAVY", SlidingGlassDoor = "WOOD",
+}
+
+local THUMP_SOUND_MATERIAL = {
+    ZombieThumpWood = "WOOD", ZombieThumpGeneric = "WOOD",
+    ZombieThumpWindow = "WOOD", ZombieThumpWindowExtra = "WOOD",
+    ZombieThumpMetal = "METAL", ZombieThumpMetalPoleGate = "METAL",
+    ZombieThumpMetalPoleFence = "METAL", ZombieThumpChainlinkFence = "METAL",
+    ZombieThumpGarageDoor = "METAL_HEAVY",
+}
+
+local function getSpriteProperty(object, property)
+    local okSprite, sprite = pcall(object.getSprite, object)
+    if not okSprite or not sprite then return nil end
+    local okProps, props = pcall(sprite.getProperties, sprite)
+    if not okProps or not props then return nil end
+    local okHas, has = pcall(props.has, props, property)
+    if not okHas or not has then return nil end
+    local okValue, value = pcall(props.get, props, property)
+    return okValue and value or nil
+end
+
+local function detectMaterial(object)
+    if instanceof(object, "IsoBarricade") then
+        local okMetal, metal = pcall(object.isMetal, object)
+        local okBars, bars = pcall(object.isMetalBar, object)
+        return (okMetal and metal or okBars and bars) and "METAL" or "WOOD"
+    end
+    if instanceof(object, "IsoWindow") then return "WOOD" end
+    if instanceof(object, "IsoDoor") then
+        local ok, prefix = pcall(object.getSoundPrefix, object)
+        return ok and SOUND_PREFIX_MATERIAL[prefix] or "WOOD"
+    end
+    if instanceof(object, "IsoThumpable") then
+        local okDoor, isDoor = pcall(object.isDoor, object)
+        if okDoor and isDoor then
+            local ok, prefix = pcall(object.getSoundPrefix, object)
+            return ok and SOUND_PREFIX_MATERIAL[prefix] or "WOOD"
+        end
+        local thumpSound = getSpriteProperty(object, "ThumpSound")
+        if thumpSound and THUMP_SOUND_MATERIAL[thumpSound] then
+            return THUMP_SOUND_MATERIAL[thumpSound]
+        end
+        local okSprite, sprite = pcall(object.getSprite, object)
+        local okName, spriteName = false, nil
+        if okSprite and sprite then okName, spriteName = pcall(sprite.getName, sprite) end
+        local lower = okName and spriteName and string.lower(tostring(spriteName)) or ""
+        if string.find(lower, "chainlink", 1, true)
+           or string.find(lower, "metal", 1, true)
+           or string.find(lower, "bars", 1, true) then return "METAL" end
+    end
+    return "WOOD"
 end
 
 -- Print material type information for nearby thumpable objects
@@ -257,7 +321,7 @@ function BHZDebug.printMaterialInfo()
         return
     end
 
-    local px, py, pz = player:getX(), player:getY(), player:getZ()
+    local px, py, pz = math.floor(player:getX()), math.floor(player:getY()), math.floor(player:getZ())
     local radius = 2
     local count = 0
 
@@ -277,25 +341,22 @@ function BHZDebug.printMaterialInfo()
                             local hasCustomMult = false
                             local customMult = nil
 
-                            if instanceof(obj, "IsoThumpable") then
-                                objType = "IsoThumpable"
-                                local sprite = obj:getSprite()
-                                if sprite then
-                                    local props = sprite:getProperties()
-                                    if props then
-                                        local propOk, isMetal = pcall(props.Is, props, "Material", "Metal")
-                                        material = (propOk and isMetal) and "METAL" or "WOOD"
-                                    else
-                                        material = "WOOD (no props)"
-                                    end
-                                else
-                                    material = "WOOD (no sprite)"
-                                end
+                            if instanceof(obj, "IsoThumpable")
+                               or instanceof(obj, "IsoBarricade")
+                               or instanceof(obj, "IsoDoor")
+                               or instanceof(obj, "IsoWindow") then
+                                if instanceof(obj, "IsoBarricade") then objType = "IsoBarricade"
+                                elseif instanceof(obj, "IsoDoor") then objType = "IsoDoor"
+                                elseif instanceof(obj, "IsoWindow") then objType = "IsoWindow"
+                                else objType = "IsoThumpable" end
+                                material = detectMaterial(obj)
 
-                                local md = obj:getModData()
-                                if md and md.BarricadeDamageMultiplier then
-                                    hasCustomMult = true
-                                    customMult = md.BarricadeDamageMultiplier
+                                if obj.getModData then
+                                    local okData, md = pcall(obj.getModData, obj)
+                                    if okData and md and md.BarricadeDamageMultiplier ~= nil then
+                                        hasCustomMult = true
+                                        customMult = md.BarricadeDamageMultiplier
+                                    end
                                 end
 
                                 count = count + 1
@@ -303,21 +364,8 @@ function BHZDebug.printMaterialInfo()
                                     "  #%d: %s at (%d,%d) material=%s",
                                     count, objType, px + ox, py + oy, material
                                 )
-                                if hasCustomMult then
-                                    line = line .. " customMult=" .. tostring(customMult)
-                                end
+                                if hasCustomMult then line = line .. " customMult=" .. tostring(customMult) end
                                 print(line)
-
-                            elseif instanceof(obj, "IsoBarricade") then
-                                objType = "IsoBarricade"
-                                local isMetal = obj:isMetal()
-                                material = isMetal and "METAL" or "WOOD"
-
-                                count = count + 1
-                                print(string.format(
-                                    "  #%d: %s at (%d,%d) material=%s",
-                                    count, objType, px + ox, py + oy, material
-                                ))
                             end
                         end
                     end
@@ -333,23 +381,25 @@ function BHZDebug.printMaterialInfo()
     print("========================")
 end
 
--- Dump the server RPC cooldown table state (requires access to BHZCore internals)
--- Since the cooldown table is local to BHZCore, this provides guidance on
--- how to check it, and reports what it can observe externally.
-function BHZDebug.printCooldowns()
+function BHZDebug.printPipelineState()
     if not isDebugEnabled() then
         print("[BHZDebug] Debug mode is not enabled.")
         return
     end
 
-    print("=== BHZ Cooldown Info ===")
-    print("  Note: The cooldown table (zombieDamageCooldowns) is local to BHZCore.")
-    print("  To inspect it directly, temporarily expose it in BHZCore.lua:")
-    print("    BHZ.cooldowns = zombieDamageCooldowns")
-    print("  Then call: for k,v in pairs(BHZ.cooldowns) do print(k,v) end")
-    print("")
-    print("  Gameplay cooldown sandbox options are deprecated and ignored in v2.2.4.")
-    print("  Damage is gated by real vanilla hit signals instead.")
+    print("=== BHZ Damage Pipeline ===")
+    print("  Gameplay cooldown settings are deprecated and inactive.")
+    print("  Structures: one BHZ hit per real B42.20 ThumpFrame/OnWorldSound callback.")
+    print("  Structure event model: eventCountModel=per_callback; timeScale=1.00.")
+    print("  Structure callbacks carry authority/origin, correlation key, and target health telemetry.")
+    print("  Vehicles: exact B42.20 AnimSet marker plus vanilla BaseVehicle thump world sound.")
+    print("  Vehicle marker: BumpFallType=BHZVehicleHit, restored after consumption.")
+    print("  MP windows/barricades: owning-client direct; delegated server mirrors are ignored.")
+    print("  MP doors: server-routed to the current zombie owner.")
+    print("  MP remote-owned IsoThumpable: owner awaits; server pairs callbacks before one route.")
+    print("  MP listen-owned IsoThumpable: host pairs callbacks, then applies once locally without RPC.")
+    print("  MP IsoThumpable unmatched pair halves expire fail-closed without damage.")
+    print("  MP ACK: server validates route sequence, current owner, and nearby target coordinates.")
     local sv = SandboxVars
     if sv and sv.BarricadesHurtZombies then
         print("    ThumpDamageCooldown stored value: " .. tostring(sv.BarricadesHurtZombies.ThumpDamageCooldown))
@@ -357,10 +407,11 @@ function BHZDebug.printCooldowns()
     else
         print("    (sandbox settings not available)")
     end
-    print("  Cleanup runs every 5000 zombie update cycles.")
-    print("  Stale entries older than 10 seconds are purged.")
     print("========================")
 end
+
+-- Retain the old console helper name for existing testing notes.
+BHZDebug.printCooldowns = BHZDebug.printPipelineState
 
 -- Initialization: runs on game load, prints a banner if debug is enabled
 local function initDebug()
@@ -373,7 +424,7 @@ local function initDebug()
     print("  BHZDebug.printNearbyZombies()")
     print("  BHZDebug.printNearbyVehicles()")
     print("  BHZDebug.printMaterialInfo()")
-    print("  BHZDebug.printCooldowns()")
+    print("  BHZDebug.printPipelineState()")
     print("========================================")
 
     -- Auto-print config on load

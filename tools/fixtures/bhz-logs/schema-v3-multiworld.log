@@ -1,0 +1,22 @@
+BHZDebug sessionStart schemaVersion=3 ts=12000 sessionId=session-multiworld runtimeId=sp-multiworld worldId=world-one segment=1 configRevision=1 version=2.2.7 pz=42.20.2 role=sp side=sp logLevel=5 file=Lua/BHZDebug-sp.log reason=world_load
+ts=12001 [BHZCore/Environment] schemaVersion=3 pz=42.20.2 bhz=2.2.7 side=sp
+ts=12002 [BHZCore/Sandbox] BHZ BaseDamage=18 VehicleBaseDamage=15 DamageMode=1
+ts=12003 [BHZCore/ZombieLore] Toughness=2 Speed=2
+ts=12004 [BHZCore/Mods] count=1 activeMods=[BarricadesHurtZombies]
+ts=12005 [BHZCore/Config] schemaVersion=3 configRevision=1 side=sp base=18.00 mode=1
+ts=12006 [BHZCore/Events] schemaVersion=3 registered onWorldSound=true onTick=true
+ts=12010 [BHZCore/Damage] HIT_APPLY schemaVersion=3 runtimeId=sp-multiworld worldId=world-one hitId=reused-id signalId=reused-id side=sp zombie=60 eventCount=1 eventCountModel=per_callback
+ts=12011 [BHZCore/Damage] HEALTH_VERIFY schemaVersion=3 runtimeId=sp-multiworld worldId=world-one hitId=reused-id zombie=60 checkpoint=next_tick expected=1.82 observed=1.82 status=matched
+ts=12071 [BHZCore/Damage] HEALTH_VERIFY schemaVersion=3 runtimeId=sp-multiworld worldId=world-one hitId=reused-id zombie=60 checkpoint=retention expected=1.82 observed=1.82 status=matched
+BHZDebug sessionEnd schemaVersion=3 ts=12080 runtimeId=sp-multiworld worldId=world-one reason=world_reload
+BHZDebug sessionStart schemaVersion=3 ts=13000 sessionId=session-multiworld runtimeId=sp-multiworld worldId=world-two segment=1 configRevision=2 version=2.2.7 pz=42.20.2 role=sp side=sp logLevel=5 file=Lua/BHZDebug-sp.log reason=world_change
+ts=13001 [BHZCore/Environment] schemaVersion=3 pz=42.20.2 bhz=2.2.7 side=sp
+ts=13002 [BHZCore/Sandbox] BHZ BaseDamage=18 VehicleBaseDamage=15 DamageMode=1
+ts=13003 [BHZCore/ZombieLore] Toughness=2 Speed=2
+ts=13004 [BHZCore/Mods] count=1 activeMods=[BarricadesHurtZombies]
+ts=13005 [BHZCore/Config] schemaVersion=3 configRevision=2 side=sp base=18.00 mode=1
+ts=13006 [BHZCore/Events] schemaVersion=3 registered onWorldSound=true onTick=true
+ts=13010 [BHZCore/Damage] HIT_APPLY schemaVersion=3 runtimeId=sp-multiworld worldId=world-two hitId=reused-id signalId=reused-id side=sp zombie=61 eventCount=1 eventCountModel=per_callback
+ts=13011 [BHZCore/Damage] HEALTH_VERIFY schemaVersion=3 runtimeId=sp-multiworld worldId=world-two hitId=reused-id zombie=61 checkpoint=next_tick expected=1.82 observed=1.82 status=matched
+ts=13071 [BHZCore/Damage] HEALTH_VERIFY schemaVersion=3 runtimeId=sp-multiworld worldId=world-two hitId=reused-id zombie=61 checkpoint=retention expected=1.82 observed=1.82 status=matched
+BHZDebug sessionEnd schemaVersion=3 ts=13080 runtimeId=sp-multiworld worldId=world-two reason=main_menu

@@ -1,0 +1,9 @@
+BHZDebug continuation schemaVersion=3 ts=39100 sessionId=session-runtime-change runtimeId=sp-runtime-change worldId=world-runtime-change segment=2 file=Lua/BHZDebug-sp-part2.log
+BHZDebug sessionStart schemaVersion=3 ts=39101 sessionId=session-runtime-change runtimeId=sp-runtime-change worldId=world-runtime-change segment=2 configRevision=2 version=2.2.7 pz=42.20_ffe7a8a4b1 role=sp side=sp logLevel=5 file=Lua/BHZDebug-sp-part2.log reason=runtime_change
+ts=39102 [BHZCore/Environment] schemaVersion=3 pz=42.20_ffe7a8a4b1 bhz=2.2.7 side=sp
+ts=39103 [BHZCore/Sandbox] BHZ BaseDamage=18 VehicleBaseDamage=15 DamageMode=1
+ts=39104 [BHZCore/ZombieLore] Toughness=2 Speed=2
+ts=39105 [BHZCore/Mods] count=1 activeMods=[BarricadesHurtZombies]
+ts=39106 [BHZCore/Config] schemaVersion=3 configRevision=2 side=sp base=18.00 vehicleBase=15.00 mode=1
+ts=39107 [BHZCore/Events] schemaVersion=3 registered onLoad=true onWorldSound=true onZombieUpdate=true onTick=true onClientCommand=true onServerCommand=true onMainMenuEnter=true onPostSave=true onServerFinishSaving=true onDisconnect=true
+BHZDebug sessionEnd schemaVersion=3 ts=39108 runtimeId=sp-runtime-change worldId=world-runtime-change reason=main_menu

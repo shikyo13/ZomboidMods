@@ -1,0 +1,12 @@
+BHZDebug sessionStart schemaVersion=2 ts=3000 sessionId=session-a runtimeId=client-a worldId=client-a:world:1 configRevision=1 version=2.2.6 pz=42.20.2 role=client side=client logLevel=4 file=Lua/BHZDebug-client.log reason=world_load
+Format: ts=<getTimestampMs> [BHZCore/<category>] EVENT key=value ...
+ts=3001 [BHZCore/Session] SNAPSHOT schemaVersion=2 snapshotSerial=1 reason=world_load sessionId=session-a runtimeId=client-a worldId=client-a:world:1 configRevision=1 role=client
+ts=3002 [BHZCore/Environment] schemaVersion=2 pz=42.20.2 bhz=2.2.6 side=client isClient=true isServer=false debugFile=Lua/BHZDebug-client.log
+ts=3003 [BHZCore/Sandbox] BHZ BaseDamage=5 VehicleBaseDamage=15 DamageMode=1
+ts=3004 [BHZCore/ZombieLore] Toughness=2 Speed=2
+ts=3005 [BHZCore/Mods] count=1 activeMods=[BarricadesHurtZombies]
+ts=3006 [BHZCore/Config] schemaVersion=2 configRevision=1 side=client base=5.00 vehicleBase=15.00 mode=1
+ts=3007 [BHZCore/Events] schemaVersion=2 registered onLoad=true onWorldSound=true onZombieUpdate=true onTick=true onClientCommand=true onServerCommand=true
+ts=3100 [BHZCore/Authority] STRUCTURE_SIGNAL schemaVersion=2 runtimeId=client-a signalId=client-a:structure:1 worldId=client-a:world:1 worldTick=10 side=client origin=client_world_sound event=WorldSoundThumpState zombie=42 state=ThumpState sound=100,200,0 family=client_direct decision=apply_local reason=owning_client_direct resolution=zombie_target target=[IsoWindow sprite=nil pos=100,200,0]
+ts=3101 [BHZCore/Damage] HIT_APPLY schemaVersion=2 runtimeId=client-a worldId=client-a:world:1 hitId=client-a:structure:1 signalId=client-a:structure:1 clientHitSeq=1 routeSeq=none side=client zombie=42 hpBefore=2.0000 requestedDamage=0.0500 requestedTargetHp=1.9500 hpReadback=1.9500 actualRemoved=0.0500 killed=false
+ts=3102 [BHZCore/MP] RPC_SEND hitId=client-a:structure:1 clientHitSeq=1 side=client zombie=42 targetHp=1.950 dmg=0.0500 src=thump owner=delegated ownerPlayer=player#1

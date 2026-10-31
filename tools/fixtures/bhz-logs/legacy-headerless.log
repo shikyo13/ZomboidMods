@@ -1,0 +1,2 @@
+ts=40000 [BHZCore/Config] RUNTIME_REFRESH side=sp base=5.00 vehicleBase=15.00 mode=1
+ts=40010 [BHZCore/Thump] CALC thump side=sp zombie=102 event=WorldSoundZombieThump hp=2.000 hpAfter=1.950 damage=0.0500 target=[IsoWindow sprite=fixture pos=1,1,0]

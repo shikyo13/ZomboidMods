@@ -3,16 +3,16 @@
     Original mod by Brightex
     Build 42 update and continued development by ZeroTheAbsolute
 
-    A comprehensive zombie damage system that processes attacks on barricades,
-    doors, windows, and vehicles. The mod implements sophisticated detection
-    and damage calculation systems with high performance and configurability.
+    Zombie damage for real vanilla attacks on barricades, doors, windows,
+    construction objects, and occupied vehicles.
 
     Core Features:
-    - Vehicle attack detection through AttackVehicleState targets
+    - Structure hit detection through vanilla OnWorldSound emissions
+    - Vehicle hit detection through an exact AnimSet marker plus vehicle world sound
+    - Optional part/window observations for diagnostics and material selection
     - Material-based damage multipliers
-    - Optimized processing with minimal performance impact
-    - Comprehensive error handling and safety checks
-    - Extensive debug capabilities (disabled by default)
+    - Client-owner health mutation and validated MP synchronization
+    - BHZ-only diagnostics (disabled by default)
 
     Damage Multiplier System:
     - Wood (baseline):    1.0x  - Standard damage
@@ -23,9 +23,10 @@
     - Reinforced:        2.0x  - Double damage
 
     Vehicle System Design:
-    - State-based vehicle attack processing
-    - Server RPC safety cooldown to prevent duplicate client commands
-    - Comprehensive nil checks and error handling
+    - A B42.20 AnimSet marker identifies the exact zombie's ThumpFrame
+    - A matching vanilla BaseVehicle thump world sound confirms the hit batch
+    - Missing markers or matching sounds fail closed instead of guessing
+    - Per-world-tick de-duplication prevents double application
     - Blood effects tied to damage multipliers
 
     Current SVU3 Status:
@@ -33,11 +34,11 @@
     SVU3 armor script names or visible SVU armor vehicle parts when present.
 
     Performance Considerations:
-    - Cached function calls for reduced overhead
-    - Optimized loop structures
-    - Minimal logging in production
-    - Efficient damage cooldown system
-    - Minimal per-zombie work outside attack states
+    - Structure work runs for the post-thump 20/20 sound; native 40/40 is ignored
+    - OnZombieUpdate exits immediately outside AttackVehicleState
+    - Vehicle snapshots run only for authoritative AttackVehicleState zombies
+    - No gameplay polling timer or cooldown
+    - Logging is disabled by default
 --]]
 
 -- ########################################################################
@@ -50,28 +51,75 @@ local LOG_ENABLED      = false   -- Master switch for all logs
 
 -- [Fix #11] Structured log levels for granular debug control
 local LOG_LEVELS = { NONE = 0, ERROR = 1, WARN = 2, INFO = 3, DEBUG = 4, TRACE = 5 }
+local LOG_LEVEL_NAMES = {
+    [LOG_LEVELS.NONE] = "NONE",
+    [LOG_LEVELS.ERROR] = "ERROR",
+    [LOG_LEVELS.WARN] = "WARN",
+    [LOG_LEVELS.INFO] = "INFO",
+    [LOG_LEVELS.DEBUG] = "DEBUG",
+    [LOG_LEVELS.TRACE] = "TRACE",
+}
 local currentLogLevel = LOG_LEVELS.NONE
-local DEBUG_LOG_FILE = "BHZDebug.log"
-local DEBUG_LOG_DISPLAY_PATH = "Lua/BHZDebug.log"
+local function getEffectiveLogLevelEnum()
+    return currentLogLevel + 1
+end
+local function getEffectiveLogSeverity()
+    return LOG_LEVEL_NAMES[currentLogLevel] or "NONE"
+end
+local LOG_SCHEMA_VERSION = 3
+local DEBUG_LOG_FILE_PREFIX = "BHZDebug"
+local DEBUG_LOG_FLUSH_LINE_LIMIT = 32
+local DEBUG_LOG_FLUSH_BYTE_LIMIT = 32768
+local DEBUG_LOG_FLUSH_INTERVAL_TICKS = 60
+local DEBUG_LOG_MAX_SEGMENT_BYTES = 5 * 1024 * 1024
+local debugLogFile = nil
+local debugLogDisplayPath = nil
 local debugLogInitialized = false
 local debugLogFailed = false
 local debugLogFailureReported = false
-local eventRegistration = { onLoad = false, onZombieUpdate = false, onClientCommand = false }
+local debugLogBuffer = {}
+local debugLogBufferBytes = 0
+local debugLogSegmentBytes = 0
+local debugLogSegment = 0
+local debugLogFileInitializedOnDisk = false
+local debugLogFlushInProgress = false
+local debugSessionId = nil
+local debugRuntimeId = nil
+local debugWorldSerial = 0
+local debugWorldId = "not_loaded"
+local configRevision = 0
+local diagnosticsSnapshotSerial = 0
+local structureSignalSequence = 0
+local clientHitSequence = 0
+local eventRegistration = {
+    onLoad = false,
+    onWorldSound = false,
+    onZombieUpdate = false,
+    onTick = false,
+    onClientCommand = false,
+    onServerCommand = false,
+    onMainMenuEnter = false,
+    onPostSave = false,
+    onServerFinishSaving = false,
+    onDisconnect = false,
+}
+local diagnosticsLifecycleEnded = false
 
 local BHZ = {
-    VERSION         = "2.2.4",
-    THUMP_DMG       = 0.05,   -- Base % damage from thumping
-    VEHICLE_DMG     = 0.05,   -- Base % damage from vehicle attacks
+    VERSION         = "2.3.0",
+    THUMP_DMG       = 0.05,   -- Structure Damage 5 / 100 fixed HP per hit
+    VEHICLE_DMG     = 0.05,   -- Fixed HP from the separate vehicle default of 5
     THUMP_FUNC      = nil,    -- Decides which objects can hurt zombies
     BLOOD_ENABLED   = true,
     LOG_ENABLED     = LOG_ENABLED,
 }
 
--- [Fix #13] Debug-only statistics tracking
-local stats = { thumpDamageCount = 0, vehicleDamageCount = 0, zombieKills = 0, cycleCount = 0 }
+local CURRENT_STRUCTURE_BASE_DAMAGE = 5
+local LEGACY_STRUCTURE_BASE_DAMAGE = 50
+local legacyStructureDamageWarned = false
 
 -- ########################################################################
--- ##  COMPATIBILITY HELPERS (42.0 -> 42.18+ safe)
+-- ##  BUILD 42.20 COMPATIBILITY HELPERS
 -- ########################################################################
 
 -- Safe game version detection (pcall guards against API differences across builds)
@@ -80,6 +128,10 @@ local function getGameVersion()
         return tostring(getCore():getVersion())
     end)
     return ok and result or "unknown"
+end
+
+local function getGameVersionLogToken()
+    return (string.gsub(tostring(getGameVersion()), "%s+", "_"))
 end
 
 -- Read a named sprite property as a string. Returns nil on any failure.
@@ -149,7 +201,24 @@ local function shouldProcessZombie(zombie)
     local client = isClient()
     local server = isServer()
     if not client and not server then return true end           -- singleplayer
-    if client and server then return true end                   -- listen server
+    if client and server then
+        -- A listen server contains both the host client and the authoritative
+        -- server. Only process a delegated zombie locally when this process is
+        -- its owning client; remote-client callbacks must be routed or skipped.
+        local okOwner, owner = pcall(zombie.getOwner, zombie)
+        if not okOwner or owner == nil then return true end
+        if zombie.getOwnerPlayer then
+            local okPlayer, ownerPlayer = pcall(zombie.getOwnerPlayer, zombie)
+            if okPlayer and ownerPlayer then
+                return isLocalPlayerObject(ownerPlayer)
+            end
+        end
+        if zombie.isLocal then
+            local okLocal, localValue = pcall(zombie.isLocal, zombie)
+            if okLocal then return localValue == true end
+        end
+        return false
+    end
     local ok, owner = pcall(zombie.getOwner, zombie)
     if not ok then return false end
     if server then
@@ -195,46 +264,179 @@ local function getDebugSideLabel()
     return "sp"
 end
 
+local function updateDebugLogSegmentIdentity()
+    local suffix = ""
+    if debugLogSegment > 0 then
+        suffix = "-part" .. tostring(debugLogSegment + 1)
+    end
+    local side = getDebugSideLabel()
+    debugLogFile = DEBUG_LOG_FILE_PREFIX .. "-" .. side .. suffix .. ".log"
+    debugLogDisplayPath = "Lua/" .. debugLogFile
+end
+
+local function ensureDebugIdentity()
+    if debugRuntimeId then return end
+    local side = getDebugSideLabel()
+    debugSessionId = getDebugTimestamp()
+    debugRuntimeId = side .. ":" .. tostring(debugSessionId)
+    updateDebugLogSegmentIdentity()
+end
+
+local function getDebugLogFile()
+    ensureDebugIdentity()
+    return debugLogFile
+end
+
+local function getDebugLogDisplayPath()
+    ensureDebugIdentity()
+    return debugLogDisplayPath
+end
+
 local function reportDebugFileFailure(reason)
     if debugLogFailureReported then return end
     debugLogFailureReported = true
-    print("[BHZ] WARNING: " .. DEBUG_LOG_FILE .. " unavailable: " .. tostring(reason))
+    print("[BHZ] WARNING: " .. getDebugLogFile() .. " unavailable: " .. tostring(reason))
 end
 
-local function writeDebugFileRaw(line, append)
-    if debugLogFailed then return end
+local function flushDebugLogBuffer()
+    if debugLogFlushInProgress or #debugLogBuffer == 0 then return not debugLogFailed end
+    if debugLogFailed then
+        debugLogBuffer = {}
+        debugLogBufferBytes = 0
+        return false
+    end
     if not getFileWriter then
         debugLogFailed = true
+        debugLogBuffer = {}
+        debugLogBufferBytes = 0
         reportDebugFileFailure("getFileWriter missing")
-        return
+        return false
     end
 
-    local okOpen, writer = pcall(getFileWriter, DEBUG_LOG_FILE, true, append == true)
+    debugLogFlushInProgress = true
+    local okOpen, writer = pcall(getFileWriter, getDebugLogFile(), true,
+        debugLogFileInitializedOnDisk == true)
     if not okOpen or not writer then
         debugLogFailed = true
+        debugLogFlushInProgress = false
+        debugLogBuffer = {}
+        debugLogBufferBytes = 0
         reportDebugFileFailure(writer or "open failed")
-        return
+        return false
     end
 
     local okWrite, writeErr = pcall(function()
-        writer:write(tostring(line) .. "\n")
+        for i = 1, #debugLogBuffer do
+            writer:write(tostring(debugLogBuffer[i]) .. "\n")
+        end
         writer:close()
     end)
     if not okWrite then
         debugLogFailed = true
         pcall(function() writer:close() end)
         reportDebugFileFailure(writeErr)
+        debugLogBuffer = {}
+        debugLogBufferBytes = 0
+        debugLogFlushInProgress = false
+        return false
+    end
+
+    debugLogFileInitializedOnDisk = true
+    debugLogSegmentBytes = debugLogSegmentBytes + debugLogBufferBytes
+    debugLogBuffer = {}
+    debugLogBufferBytes = 0
+    debugLogFlushInProgress = false
+    return true
+end
+
+local function rotateDebugLogSegment()
+    if not flushDebugLogBuffer() then return false end
+    debugLogSegment = debugLogSegment + 1
+    debugLogSegmentBytes = 0
+    debugLogFileInitializedOnDisk = false
+    updateDebugLogSegmentIdentity()
+
+    local continuation = string.format(
+        "BHZDebug continuation schemaVersion=%s ts=%s sessionId=%s runtimeId=%s worldId=%s segment=%s file=%s",
+        tostring(LOG_SCHEMA_VERSION), getDebugTimestamp(), tostring(debugSessionId),
+        tostring(debugRuntimeId), tostring(debugWorldId), tostring(debugLogSegment + 1),
+        getDebugLogDisplayPath())
+    debugLogBuffer[1] = continuation
+    debugLogBufferBytes = #continuation + 1
+    return true
+end
+
+local function prepareDebugFileWrite(lineBytes, append)
+    if debugLogFailed then return end
+    ensureDebugIdentity()
+
+    if append ~= true then
+        if #debugLogBuffer > 0 then flushDebugLogBuffer() end
+        debugLogSegment = 0
+        debugLogSegmentBytes = 0
+        debugLogFileInitializedOnDisk = false
+        debugLogBuffer = {}
+        debugLogBufferBytes = 0
+        updateDebugLogSegmentIdentity()
+    end
+
+    if append == true
+       and debugLogSegmentBytes + debugLogBufferBytes + lineBytes > DEBUG_LOG_MAX_SEGMENT_BYTES
+       and (debugLogSegmentBytes > 0 or debugLogBufferBytes > 0) then
+        if not rotateDebugLogSegment() then return false end
+    end
+    return true
+end
+
+local function appendPreparedDebugLine(line)
+    debugLogBuffer[#debugLogBuffer + 1] = line
+    debugLogBufferBytes = debugLogBufferBytes + #line + 1
+    if #debugLogBuffer >= DEBUG_LOG_FLUSH_LINE_LIMIT
+       or debugLogBufferBytes >= DEBUG_LOG_FLUSH_BYTE_LIMIT then
+        flushDebugLogBuffer()
     end
 end
 
-local function ensureDebugLogFile()
-    if debugLogInitialized or debugLogFailed or not BHZ.LOG_ENABLED then return end
+local function writeDebugFileRaw(line, append)
+    line = tostring(line)
+    if not prepareDebugFileWrite(#line + 1, append) then return end
+    appendPreparedDebugLine(line)
+end
+
+local function writeDebugSessionHeader(reason, append)
+    local timestamp = getDebugTimestamp()
+    local function formatHeader()
+        return string.format(
+            "BHZDebug sessionStart schemaVersion=%s ts=%s sessionId=%s runtimeId=%s worldId=%s segment=%s configRevision=%s version=%s pz=%s role=%s side=%s logLevel=%s logSeverity=%s logLevelInternal=%s file=%s reason=%s",
+            tostring(LOG_SCHEMA_VERSION), timestamp, tostring(debugSessionId),
+            tostring(debugRuntimeId), tostring(debugWorldId), tostring(debugLogSegment + 1),
+            tostring(configRevision), tostring(BHZ.VERSION), getGameVersionLogToken(),
+            getDebugSideLabel(), getDebugSideLabel(), tostring(getEffectiveLogLevelEnum()),
+            getEffectiveLogSeverity(), tostring(currentLogLevel),
+            getDebugLogDisplayPath(), tostring(reason or "implicit"))
+    end
+
+    -- A session header can itself cross the rotation threshold. Prepare the
+    -- write first, then format it again so segment/file identify the part that
+    -- actually receives the header.
+    local header = formatHeader()
+    if not prepareDebugFileWrite(#header + 1, append) then return end
+    -- Rotation writes a continuation header of its own. Refresh the timestamp
+    -- afterward so the new sessionStart remains ordered after that record.
+    timestamp = getDebugTimestamp()
+    appendPreparedDebugLine(formatHeader())
+    writeDebugFileRaw("Format: ts=<getTimestampMs> [BHZCore/<category>] EVENT key=value ...", true)
+end
+
+local function ensureDebugLogFile(reason)
+    if debugLogInitialized or debugLogFailed or not BHZ.LOG_ENABLED then return false end
     debugLogInitialized = true
-    writeDebugFileRaw(string.format(
-        "BHZDebug sessionStart ts=%s version=%s pz=%s side=%s logLevel=%s file=%s",
-        getDebugTimestamp(), tostring(BHZ.VERSION), getGameVersion(),
-        getDebugSideLabel(), tostring(currentLogLevel), DEBUG_LOG_DISPLAY_PATH), false)
-    writeDebugFileRaw("Format: ts=<getTimestampMs> [BHZCore/<category>] <message>", true)
+    ensureDebugIdentity()
+    writeDebugSessionHeader(reason or "implicit", false)
+    -- The schema header is small and required even if the game exits before the
+    -- first periodic batch flush.
+    flushDebugLogBuffer()
+    return true
 end
 
 local function logToConsole(msg)
@@ -248,6 +450,10 @@ function BHZ.logToFile(msg)
     ensureDebugLogFile()
     if debugLogFailed then return end
     writeDebugFileRaw("ts=" .. getDebugTimestamp() .. " " .. tostring(msg), true)
+end
+
+function BHZ.flushDebugLog()
+    return flushDebugLogBuffer()
 end
 
 function BHZ.log(msg, category)
@@ -272,6 +478,16 @@ end
 
 local function logAt(level, category, msg)
     if currentLogLevel < level then return end
+    -- Keep the record type as the first token after the category prefix so
+    -- existing schema consumers still recognize it. Severity is an explicit
+    -- field because category names (MP, Vehicle, Kill) do not encode it.
+    BHZ.log(tostring(msg) .. " severity=" .. tostring(LOG_LEVEL_NAMES[level] or "DEBUG"), category)
+end
+
+-- Schema and lifecycle records are required for a self-contained support log,
+-- even when the selected runtime severity is Error or Warn.
+local function logRequired(category, msg)
+    if not BHZ.LOG_ENABLED then return end
     BHZ.log(msg, category)
 end
 
@@ -286,6 +502,12 @@ local function summarizeSimpleTable(tbl)
     end
     pcall(table.sort, parts)
     return table.concat(parts, ",")
+end
+
+local function tableHasEntries(tbl)
+    if type(tbl) ~= "table" then return false end
+    for _ in pairs(tbl) do return true end
+    return false
 end
 
 local function getModInfoValue(modInfo, methodName)
@@ -349,11 +571,12 @@ local function getTicksToKill(currentHp, damage)
 end
 
 local function formatFormula(baseLabel, baseDamage, materialType, materialMult, objectMult)
-    if objectMult == nil or tostring(objectMult) == "nil" then
-        return string.format("%s %.4f * %s %.3f", baseLabel, baseDamage, tostring(materialType), materialMult)
+    local result = string.format("%s %.4f * %s %.3f",
+        baseLabel, baseDamage, tostring(materialType), materialMult)
+    if objectMult ~= nil and tostring(objectMult) ~= "nil" then
+        result = result .. string.format(" * object %.3f", tonumber(objectMult) or 1.0)
     end
-    return string.format("%s %.4f * %s %.3f * object %.3f",
-        baseLabel, baseDamage, tostring(materialType), materialMult, tonumber(objectMult) or 1.0)
+    return result
 end
 
 local function getSideLabel()
@@ -369,18 +592,9 @@ local function getPlayerLabel(player)
         if okId and onlineId ~= nil then id = tostring(onlineId) end
     end
 
-    local name = nil
-    if player.getUsername then
-        local okUser, username = pcall(player.getUsername, player)
-        if okUser and username then name = tostring(username) end
-    end
-    if not name and player.getDisplayName then
-        local okDisplay, displayName = pcall(player.getDisplayName, player)
-        if okDisplay and displayName then name = tostring(displayName) end
-    end
-
-    if not name then name = tostring(player) end
-    return name .. "#" .. id
+    -- Public issue logs should not expose usernames or display names. The
+    -- online ID is sufficient for ownership correlation within one session.
+    return "player#" .. id
 end
 
 local function getZombieOwnerLabel(zombie)
@@ -389,7 +603,14 @@ local function getZombieOwnerLabel(zombie)
     local ownerLabel = "missing"
     if zombie.getOwner then
         local okOwner, owner = pcall(zombie.getOwner, zombie)
-        ownerLabel = okOwner and tostring(owner) or "err"
+        if not okOwner then
+            ownerLabel = "err"
+        elseif owner == nil then
+            ownerLabel = "server"
+        else
+            -- Avoid serializing raw UdpConnection/object labels into logs.
+            ownerLabel = "delegated"
+        end
     end
 
     local playerLabel = "missing"
@@ -431,6 +652,36 @@ local function getTargetLabel(target)
     return typeName .. " sprite=" .. spriteName .. " pos=" .. pos
 end
 
+local function getTargetCoordinates(target)
+    if not target or not target.getSquare then return nil, nil, nil end
+    local okSquare, square = pcall(target.getSquare, target)
+    if not okSquare or not square then return nil, nil, nil end
+    return tonumber(square:getX()), tonumber(square:getY()), tonumber(square:getZ())
+end
+
+local function getTargetTypeName(target)
+    if not target then return "nil" end
+    if instanceof(target, "IsoBarricade") then return "IsoBarricade" end
+    if instanceof(target, "IsoWindow") then return "IsoWindow" end
+    if instanceof(target, "IsoDoor") then return "IsoDoor" end
+    if instanceof(target, "IsoThumpable") then return "IsoThumpable" end
+    if instanceof(target, "BaseVehicle") then return "BaseVehicle" end
+    return "Object"
+end
+
+local function getTargetHealthObserved(target)
+    if not target or not target.getHealth then return "unavailable" end
+    local okHealth, health = pcall(target.getHealth, target)
+    if okHealth and tonumber(health) then return tonumber(health) end
+    return "unavailable"
+end
+
+local function getStructureCorrelationKey(zombieId, target)
+    local x, y, z = getTargetCoordinates(target)
+    return string.format("%s:%s:%s:%s:%s", tostring(zombieId), tostring(x or "?"),
+        tostring(y or "?"), tostring(z or "?"), getTargetTypeName(target))
+end
+
 local function getPartLabel(part)
     if not part then return "nil" end
     if part.getId then
@@ -457,7 +708,44 @@ end
 -- ##  MULTIPLIERS & MATERIAL TABLES
 -- ########################################################################
 
-local GAME_SPEED_MULTIPLIERS = {1, 2, 3, 4}
+-- B42.20.2 VirtualZombieManager.createRealZombieAlways overrides the constructor
+-- health: Tough 3.5-<3.8, Normal 1.5-<1.8, Fragile 0.5-<0.8. Optional scaling uses
+-- those tier means, not an individual zombie's current (possibly injured) HP.
+-- Random retains fixed damage because a world-wide factor cannot normalize its
+-- individual health rolls. Scaling is opt-in; existing saves keep fixed HP.
+local Tuning = {
+    REFERENCE_HP = { [1] = 3.65, [2] = 1.65, [3] = 0.65 },
+    BASELINE_HP = 1.65,
+    DEFAULT_DAMAGE_MODE = 5,
+    toughnessScale = 1.0,
+    MODE_LABEL = { [1] = "normal", [2] = "all", [3] = "disabled",
+        [4] = "player_built_moved", [5] = "barricades_only", [6] = "modded_only" },
+    constructionWarned = false,
+}
+
+-- ZombieLore.ThumpOnConstruction gates IsoThumpable only, in both target selection
+-- (IsoZombie.java:1077) and IsoThumpable.Thump. When it is off, zombies never
+-- attack player-built walls/gates/fences, so BHZ cannot damage them there.
+-- IsoBarricade is not gated by it.
+function Tuning.warnIfConstructionThumpDisabled(zombieLore, mode)
+    if Tuning.constructionWarned or mode == 3 or mode == 5 then return end
+    if not zombieLore or zombieLore.ThumpOnConstruction ~= false then return end
+    Tuning.constructionWarned = true
+    local warning = "[BHZ] WARNING: Zombie Lore > Thump On Construction is OFF. " ..
+        "Project Zomboid blocks zombies from attacking player-built walls, gates, " ..
+        "and fences, so BHZ cannot damage zombies on those targets no matter how " ..
+        "it is configured. Barricades on doors and windows are not affected."
+    print(warning)
+    BHZ.logToFile(warning)
+end
+
+function Tuning.computeToughnessScale(zombieLore, enabled)
+    if enabled ~= true then return 1.0 end
+    local tier = zombieLore and tonumber(zombieLore.Toughness) or 2
+    local reference = tier and Tuning.REFERENCE_HP[tier] or nil
+    if not reference or reference <= 0 then return 1.0 end
+    return reference / Tuning.BASELINE_HP
+end
 
 local DEFAULT_MULTIPLIERS = {
     WOOD         = 1.0,
@@ -477,38 +765,23 @@ local MaterialDamageMultiplier = {
     REINFORCED   = DEFAULT_MULTIPLIERS.REINFORCED,
 }
 
--- ########################################################################
--- ##  MOD DETECTION (SVU3)
--- ########################################################################
-
--- Helper to see if a given mod is active:
-local function isModActive(modName)
-    local getActivatedMods = getActivatedMods
-    if not getActivatedMods then return false end
-
-    local list = getActivatedMods()
-    if not list then return false end
-
-    for i = 0, list:size() - 1 do
-        if list:get(i) == modName then
-            return true
-        end
+local function warnIfLegacyStructureDamage()
+    local configuredBaseDamage = BHZ.THUMP_DMG * 100
+    if legacyStructureDamageWarned
+       or math.abs(configuredBaseDamage - LEGACY_STRUCTURE_BASE_DAMAGE) > 0.0001 then
+        return
     end
-    return false
+
+    legacyStructureDamageWarned = true
+    local warning = string.format(
+        "[BHZ] WARNING: BaseDamage=%.0f matches the legacy v2.0 default. " ..
+        "The current default is %.1f. Existing saves and presets retain saved values; " ..
+        "set Base Damage to %.1f manually if rapid wooden kills are not intended.",
+        LEGACY_STRUCTURE_BASE_DAMAGE, CURRENT_STRUCTURE_BASE_DAMAGE,
+        CURRENT_STRUCTURE_BASE_DAMAGE)
+    print(warning)
+    BHZ.logToFile(warning)
 end
-
-local SVU3_MOD_IDS       = { "StandardizedVehicleUpgrades3V", "\\StandardizedVehicleUpgrades3V" }
-local KITSUNELIB_MOD_IDS = { "kitsunelib", "\\kitsunelib" }
-
-local function isAnyModActive(modIds)
-    for _, modId in ipairs(modIds) do
-        if isModActive(modId) then return true end
-    end
-    return false
-end
-
-local hasSVU = isAnyModActive(SVU3_MOD_IDS) and isAnyModActive(KITSUNELIB_MOD_IDS)
-debugPrint("SVU3 compatibility check: " .. tostring(hasSVU))
 
 -- ########################################################################
 -- ##  VEHICLE MATERIAL CLASSIFICATION
@@ -572,7 +845,9 @@ local function getVehicleMaterialType(vehicle, part)
     end
 
     -- 3) Fallback logic for standard vehicles
-    if vehicleType:contains("Van") or vehicleType:contains("Truck") or vehicleType:contains("Step") then
+    if string.find(vehicleType, "Van", 1, true)
+       or string.find(vehicleType, "Truck", 1, true)
+       or string.find(vehicleType, "Step", 1, true) then
         debugPrint("Heavy vehicle detected", "Vehicle")
         return "METAL"
     end
@@ -581,13 +856,24 @@ local function getVehicleMaterialType(vehicle, part)
     return "METAL"
 end
 
-local function getVehicleWindowForPart(part)
+local function getVehicleWindowForPart(part, preferFindWindow)
     if not part then return nil end
 
-    local okWindow, window = pcall(part.getWindow, part)
-    if (not okWindow) or not window then
+    local window
+    if preferFindWindow then
         local okFind, foundWindow = pcall(part.findWindow, part)
         if okFind then window = foundWindow end
+        if not window then
+            local okWindow, directWindow = pcall(part.getWindow, part)
+            if okWindow then window = directWindow end
+        end
+    else
+        local okWindow, directWindow = pcall(part.getWindow, part)
+        if okWindow then window = directWindow end
+        if not window then
+            local okFind, foundWindow = pcall(part.findWindow, part)
+            if okFind then window = foundWindow end
+        end
     end
     if not window then return nil end
 
@@ -617,10 +903,13 @@ local function getVehicleAttackTarget(vehicle, zombie, target)
                         if okDoorObj and doorObj and okItem and invItem then
                             local okOpen, isOpen = pcall(doorObj.isOpen, doorObj)
                             if not (okOpen and isOpen) then
-                                return door, getVehicleWindowForPart(door)
+                                return door, getVehicleWindowForPart(door, true)
                             end
                         end
                     end
+                    -- Vanilla does not fall back to nearest bodywork while the
+                    -- zombie is in the passenger area but the door is exposed.
+                    return nil, nil
                 end
             end
         end
@@ -638,16 +927,39 @@ end
 -- ##  ZOMBIE DAMAGE SYSTEM
 -- ########################################################################
 
-local DAMAGE_MODE      = 1
+local DAMAGE_MODE      = Tuning.DEFAULT_DAMAGE_MODE
 
-local cleanupCounter = 0
-local zombieDamageCooldowns = {}
 local zombieDamageStats = {}
-local zombieHitSignals = {}
-local zombieHitSubjects = {}
-local vehicleHitSignals = {}
+local zombieDamageStatsCount = 0
+local serverRouteSequence = 0
+local serverRoutedDamage = {}
+local pendingServerRouteCommands = {}
+local pendingClientDamage = {}
+local processedServerDamage = {}
+local pendingHealthVerification = {}
+local healthVerificationSequence = 0
 local hitSignalWarned = {}
-local HIT_SIGNAL_EPSILON = 0.0001
+local ROUTED_DAMAGE_TTL_MS = 10000
+local worldTickSerial = 0
+local vehicleHitSequence = 0
+local vehicleDamageTickByZombie = {}
+local vehicleAttackByZombie = {}
+local vehicleWorldSoundSerials = {}
+local pendingVehicleMarkersByVehicle = {}
+local VEHICLE_HIT_MARKER = "BHZVehicleHit"
+local VEHICLE_SOUND_WINDOW_TICKS = 1
+local pendingDelegatedThumpablePairs = {}
+local DELEGATED_THUMPABLE_PAIR_WINDOW_TICKS = 120
+local DELEGATED_THUMPABLE_PAIR_WINDOW_MS = 2000
+local clientDirectMirror = {
+    entries = {},
+    windowTicks = 120,
+    windowMs = 2000,
+    maxEntries = 1024,
+}
+local DAMAGE_STATS_TTL_TICKS = 3600
+local DAMAGE_STATS_CLEANUP_INTERVAL_TICKS = 600
+local DAMAGE_STATS_MAX_ENTRIES = 2048
 
 -- ########################################################################
 -- ##  THUMPING (Barricades/Doors/Windows)
@@ -781,7 +1093,8 @@ local function checkNormalDamageSources(thump_target)
     if instanceof(thump_target, "IsoDoor") then return true end
     if instanceof(thump_target, "IsoWindow") then return true end
     if instanceof(thump_target, "BarricadeAble") and not instanceof(thump_target, "IsoThumpable") then
-        return thump_target:isBarricaded()
+        local ok, barricaded = pcall(thump_target.isBarricaded, thump_target)
+        return ok and barricaded == true
     end
     return false
 end
@@ -794,46 +1107,164 @@ local function checkNothing(thump_target)
     return false
 end
 
+-- Player-built targets only. IsoBarricade is always placed by a character, so it
+-- needs no test. IsoThumpable covers player construction AND map-placed fences
+-- and gates, so it needs one.
+--
+-- isDismantable() is NOT that test: ISBuildingObject.lua defaults dismantable to
+-- false and neither ISBuildIsoEntity nor ISWoodenWall overrides it, so real
+-- player walls report false.
+--
+-- The Lua build system instead passes its ISBuildingObject table as the fifth
+-- constructor argument. The engine stores it (IsoThumpable.java:392,403),
+-- persists it across saves (line 621), and exposes it via getTable() (line 1489).
+-- Map-placed thumpables are built through the table-less constructor (line 409),
+-- so a present table is the closest thing the engine offers to a "a player made
+-- this" flag. isDismantable stays as a secondary signal for modded buildables
+-- that set it explicitly.
+function Tuning.checkPlayerBuilt(thump_target)
+    if not thump_target then return false end
+    if instanceof(thump_target, "IsoBarricade") then return true end
+    -- Vanilla moveable placement sets this persisted flag on furniture and
+    -- several constructed objects which are not IsoThumpable subclasses.
+    if thump_target.isMovedThumpable then
+        local okMoved, moved = pcall(thump_target.isMovedThumpable, thump_target)
+        if okMoved and moved == true then return true end
+    end
+    if instanceof(thump_target, "IsoThumpable") then
+        local okTable, buildTable = pcall(thump_target.getTable, thump_target)
+        if okTable and buildTable ~= nil then return true end
+        local okDis, dismantable = pcall(thump_target.isDismantable, thump_target)
+        return okDis and dismantable == true
+    end
+    return false
+end
+
+function Tuning.checkBarricadesOnly(thump_target)
+    -- resolveThumpTarget already follows getThumpableFor(zombie), so this is the
+    -- barricade actually being hit, not a door with a barricade on its other side.
+    return thump_target ~= nil and instanceof(thump_target, "IsoBarricade")
+end
+
+function Tuning.vehicleDamageEnabled()
+    return DAMAGE_MODE == 1 or DAMAGE_MODE == 2
+end
+
+function Tuning.selectThumpFunc(mode)
+    if mode == 1 then return checkNormalDamageSources end
+    if mode == 2 then return checkAll end
+    if mode == 4 then return Tuning.checkPlayerBuilt end
+    if mode == 5 then return Tuning.checkBarricadesOnly end
+    return checkNothing
+end
+
+-- Follow vanilla damage eligibility rather than requiring an integer HP drop:
+-- IsoThumpable and native objects can accumulate fractional damage on a hit.
+function Tuning.canStructureTakeThumpDamage(zombie, target)
+    if instanceof(target, "IsoBarricade") then return true end
+    if instanceof(target, "IsoDoor") or instanceof(target, "IsoWindow") then
+        local okMode, gameMode = pcall(function() return getCore():getGameMode() end)
+        if instanceof(target, "IsoDoor") then
+            if okMode and gameMode == "LastStand" then return true end
+            local okCount, count = pcall(zombie.getSurroundingThumpers, zombie)
+            count = okCount and tonumber(count) or nil
+            if not count then return false, "door_crowd_unavailable" end
+            if count < 2 then return false, "door_needs_two_nearby_zombies" end
+        else
+            local okInvincible, invincible = pcall(target.isInvincible, target)
+            if not okInvincible then return false, "window_invincibility_unavailable" end
+            if invincible or (okMode and gameMode == "Tutorial") then
+                return false, "window_cannot_take_thump_damage"
+            end
+        end
+        return true
+    end
+    if instanceof(target, "IsoThumpable") then
+        local lore = SandboxVars and SandboxVars.ZombieLore
+        if lore and lore.ThumpOnConstruction == false then
+            return false, "construction_thumping_disabled"
+        end
+        return true -- Below getThumpDmg(), vanilla still accumulates fractions.
+    end
+    if instanceof(target, "IsoObject") then
+        return Tuning.canNativeObjectTakeThumpDamage(target)
+    end
+    return true
+end
+
+function Tuning.canNativeObjectTakeThumpDamage(target)
+    local ok, canProgress, reason = pcall(function()
+        local fences = BentFences.getInstance()
+        if not fences:isUnbentObject(target) then return true end
+        if not fences:isEnabled() then return true end -- Vanilla's fractional fallback.
+        -- Native fence counts span several tiles and vary by bend stage.
+        -- ThumpData has no public getters, and B42.21 blocks the inspection
+        -- APIs outside engine debug mode. Do not guess from the door count or
+        -- damage zombies on every sound when vanilla may do no fence damage.
+        return false, "native_fence_eligibility_unavailable"
+    end)
+    if not ok then return false, "native_fence_eligibility_unavailable" end
+    return canProgress, reason
+end
+
 local function clampNumber(value, fallback, minValue, maxValue)
     local number = tonumber(value)
-    if number == nil then number = fallback end
+    if number == nil or number ~= number or number == math.huge or number == -math.huge then
+        number = fallback
+    end
     if minValue ~= nil and number < minValue then number = minValue end
     if maxValue ~= nil and number > maxValue then number = maxValue end
     return number
 end
 
-local function getGameTimeScale()
-    if not getGameTime then return 1.0 end
-    local okTime, gameTime = pcall(getGameTime)
-    if not okTime or not gameTime then return 1.0 end
-
-    if gameTime.getTrueMultiplier then
-        local okTrue, trueMultiplier = pcall(gameTime.getTrueMultiplier, gameTime)
-        trueMultiplier = tonumber(trueMultiplier)
-        if okTrue and trueMultiplier and trueMultiplier > 1 then
-            return math.min(trueMultiplier, 100.0)
-        end
+local function emitDiagnosticsSnapshot(reason, settings, zombieLore)
+    if not BHZ.LOG_ENABLED then return end
+    -- `lore[key] or "unknown"` would report a legitimate false as unknown.
+    local function loreFlag(lore, key)
+        if lore == nil or lore[key] == nil then return "unknown" end
+        return tostring(lore[key])
     end
+    ensureDebugIdentity()
+    diagnosticsSnapshotSerial = diagnosticsSnapshotSerial + 1
+    local initialized = ensureDebugLogFile(reason)
+    if not initialized then writeDebugSessionHeader(reason, true) end
 
-    if gameTime.getMultiplier then
-        local okMult, multiplier = pcall(gameTime.getMultiplier, gameTime)
-        multiplier = tonumber(multiplier)
-        if okMult and multiplier and multiplier > 1 then
-            return math.min(multiplier, 100.0)
-        end
-    end
-
-    return 1.0
-end
-
-local function getEffectiveCooldown(configuredCooldown)
-    configuredCooldown = tonumber(configuredCooldown) or 0
-    if configuredCooldown <= 0 then return 0, 1.0 end
-
-    local timeScale = getGameTimeScale()
-    if timeScale <= 1.0 then return configuredCooldown, 1.0 end
-
-    return math.max(1, configuredCooldown / timeScale), timeScale
+    logRequired("Session", string.format(
+        "SNAPSHOT schemaVersion=%s snapshotSerial=%s reason=%s sessionId=%s runtimeId=%s worldId=%s configRevision=%s role=%s",
+        tostring(LOG_SCHEMA_VERSION), tostring(diagnosticsSnapshotSerial), tostring(reason),
+        tostring(debugSessionId), tostring(debugRuntimeId), tostring(debugWorldId),
+        tostring(configRevision), getDebugSideLabel()))
+    logRequired("Environment", string.format(
+        "schemaVersion=%s pz=%s bhz=%s side=%s isClient=%s isServer=%s logLevel=%s logSeverity=%s logLevelInternal=%s debugFile=%s",
+        tostring(LOG_SCHEMA_VERSION), getGameVersionLogToken(), tostring(BHZ.VERSION), getSideLabel(),
+        tostring(isClient()), tostring(isServer()), tostring(getEffectiveLogLevelEnum()),
+        getEffectiveLogSeverity(), tostring(currentLogLevel), getDebugLogDisplayPath()))
+    logRequired("Sandbox", "BHZ " .. summarizeSimpleTable(settings))
+    logRequired("ZombieLore", summarizeSimpleTable(zombieLore))
+    logRequired("Mods", getActiveModsSummary())
+    logRequired("Config", string.format(
+        "schemaVersion=%s configRevision=%s side=%s base=%.2f vehicleBase=%.2f mode=%s realHitRequired=true structureEventCountModel=per_callback structureTimeMultiplier=1 vehicleHitMarker=BumpFallType:%s mults={wood=%.2f,metal=%.2f,heavy=%.2f,lightSpike=%.2f,heavySpike=%.2f,reinforced=%.2f} blood=%s debugMode=%s vehicleDebug=%s logLevel=%s logSeverity=%s logLevelInternal=%s debugFile=%s modeLabel=%s toughnessScale=%.3f ZombieLore.Toughness=%s ZombieLore.Strength=%s ZombieLore.ThumpOnConstruction=%s",
+        tostring(LOG_SCHEMA_VERSION), tostring(configRevision), getSideLabel(), BHZ.THUMP_DMG * 100,
+        BHZ.VEHICLE_DMG * 100, tostring(DAMAGE_MODE), VEHICLE_HIT_MARKER,
+        MaterialDamageMultiplier.WOOD, MaterialDamageMultiplier.METAL,
+        MaterialDamageMultiplier.METAL_HEAVY, MaterialDamageMultiplier.LIGHT_SPIKE,
+        MaterialDamageMultiplier.HEAVY_SPIKE, MaterialDamageMultiplier.REINFORCED,
+        tostring(BHZ.BLOOD_ENABLED), tostring(DEBUG_MODE), tostring(DEBUG_VEHICLES),
+        tostring(getEffectiveLogLevelEnum()), getEffectiveLogSeverity(), tostring(currentLogLevel),
+        getDebugLogDisplayPath(),
+        tostring(Tuning.MODE_LABEL[DAMAGE_MODE] or DAMAGE_MODE), Tuning.toughnessScale,
+        tostring(zombieLore and zombieLore.Toughness or "unknown"),
+        tostring(zombieLore and zombieLore.Strength or "unknown"),
+        loreFlag(zombieLore, "ThumpOnConstruction")))
+    logRequired("Events", string.format(
+        "schemaVersion=%s registered onLoad=%s onWorldSound=%s onZombieUpdate=%s onTick=%s onClientCommand=%s onServerCommand=%s onMainMenuEnter=%s onPostSave=%s onServerFinishSaving=%s onDisconnect=%s",
+        tostring(LOG_SCHEMA_VERSION), tostring(eventRegistration.onLoad),
+        tostring(eventRegistration.onWorldSound), tostring(eventRegistration.onZombieUpdate),
+        tostring(eventRegistration.onTick), tostring(eventRegistration.onClientCommand),
+        tostring(eventRegistration.onServerCommand), tostring(eventRegistration.onMainMenuEnter),
+        tostring(eventRegistration.onPostSave), tostring(eventRegistration.onServerFinishSaving),
+        tostring(eventRegistration.onDisconnect)))
+    flushDebugLogBuffer()
 end
 
 -- ########################################################################
@@ -841,51 +1272,74 @@ end
 -- ########################################################################
 
 local function onLoad()
-    debugPrint("Loading BHZ sandbox settings...")
-
-    -- Reset cooldowns and stats on load
-    zombieDamageCooldowns = {}
-    zombieDamageStats = {}
-    zombieHitSignals = {}
-    zombieHitSubjects = {}
-    vehicleHitSignals = {}
-    hitSignalWarned = {}
-    debugLogInitialized = false
+    ensureDebugIdentity()
+    if debugLogInitialized and not debugLogFailed then
+        if not diagnosticsLifecycleEnded then
+            writeDebugFileRaw(string.format(
+                "BHZDebug sessionEnd schemaVersion=%s ts=%s runtimeId=%s worldId=%s reason=world_reload",
+                tostring(LOG_SCHEMA_VERSION), getDebugTimestamp(), tostring(debugRuntimeId),
+                tostring(debugWorldId)), true)
+        end
+        flushDebugLogBuffer()
+    end
+    debugWorldSerial = debugWorldSerial + 1
+    debugWorldId = tostring(debugRuntimeId) .. ":world:" .. tostring(debugWorldSerial)
+    configRevision = configRevision + 1
+    -- Do not let the previous world's diagnostic settings emit records before
+    -- this world's schema header and complete snapshot have been written.
+    DEBUG_MODE = false
+    DEBUG_VEHICLES = false
+    BHZ.LOG_ENABLED = false
+    currentLogLevel = LOG_LEVELS.NONE
     debugLogFailed = false
     debugLogFailureReported = false
-    cleanupCounter = 0
-    stats.thumpDamageCount = 0
-    stats.vehicleDamageCount = 0
-    stats.zombieKills = 0
-    stats.cycleCount = 0
 
+    -- Reset transient MP routing and diagnostics on load.
+    zombieDamageStats = {}
+    zombieDamageStatsCount = 0
+    serverRouteSequence = 0
+    serverRoutedDamage = {}
+    pendingServerRouteCommands = {}
+    pendingClientDamage = {}
+    processedServerDamage = {}
+    pendingHealthVerification = {}
+    healthVerificationSequence = 0
+    hitSignalWarned = {}
+    worldTickSerial = 0
+    vehicleHitSequence = 0
+    vehicleDamageTickByZombie = {}
+    vehicleAttackByZombie = {}
+    vehicleWorldSoundSerials = {}
+    pendingVehicleMarkersByVehicle = {}
+    pendingDelegatedThumpablePairs = {}
+    clientDirectMirror.entries = {}
+    structureSignalSequence = 0
+    clientHitSequence = 0
+    diagnosticsLifecycleEnded = false
+    legacyStructureDamageWarned = false
+    Tuning.constructionWarned = false
     local SandboxVars = SandboxVars
     if SandboxVars and SandboxVars.BarricadesHurtZombies then
-        local zombieToughness = "unknown"
-        if SandboxVars.ZombieLore and SandboxVars.ZombieLore.Toughness ~= nil then
-            zombieToughness = tostring(SandboxVars.ZombieLore.Toughness)
-        end
-
         -- Process core damage settings
-        local baseDamage = clampNumber(SandboxVars.BarricadesHurtZombies.BaseDamage, 5, 0, 100)
+        local baseDamage = clampNumber(SandboxVars.BarricadesHurtZombies.BaseDamage, CURRENT_STRUCTURE_BASE_DAMAGE, 0, 100)
         BHZ.THUMP_DMG = baseDamage / 100
-        debugPrint("BaseDamage=" .. baseDamage .. "% => THUMP_DMG=" .. BHZ.THUMP_DMG)
+        debugPrint("BaseDamage=" .. baseDamage .. " => THUMP_DMG=" .. BHZ.THUMP_DMG .. " HP")
 
         -- Process vehicle base damage (separate from barricade damage)
         local vehicleBaseDamage = clampNumber(SandboxVars.BarricadesHurtZombies.VehicleBaseDamage, 5, 0, 100)
         BHZ.VEHICLE_DMG = vehicleBaseDamage / 100
-        debugPrint("VehicleBaseDamage=" .. vehicleBaseDamage .. "% => VEHICLE_DMG=" .. BHZ.VEHICLE_DMG)
+        debugPrint("VehicleBaseDamage=" .. vehicleBaseDamage .. " => VEHICLE_DMG=" .. BHZ.VEHICLE_DMG .. " HP")
 
         -- Set up damage mode (what objects can hurt zombies)
-        local mode = clampNumber(SandboxVars.BarricadesHurtZombies.DamageMode, 1, 1, 3)
+        local mode = clampNumber(SandboxVars.BarricadesHurtZombies.DamageMode,
+            Tuning.DEFAULT_DAMAGE_MODE, 1, 6)
         DAMAGE_MODE = mode
-        if mode == 1 then
-            BHZ.THUMP_FUNC = checkNormalDamageSources
-        elseif mode == 2 then
-            BHZ.THUMP_FUNC = checkAll
-        else
-            BHZ.THUMP_FUNC = checkNothing
-        end
+        BHZ.THUMP_FUNC = Tuning.selectThumpFunc(mode)
+
+        local lore = SandboxVars.ZombieLore
+        Tuning.toughnessScale = Tuning.computeToughnessScale(lore,
+            SandboxVars.BarricadesHurtZombies.ScaleByToughness == true)
+        Tuning.warnIfConstructionThumpDisabled(lore, mode)
 
         -- Load material multipliers with fallbacks to defaults
         MaterialDamageMultiplier.METAL = clampNumber(SandboxVars.BarricadesHurtZombies.MetalMultiplier, DEFAULT_MULTIPLIERS.METAL, 1.0, 2.0)
@@ -913,45 +1367,28 @@ local function onLoad()
 
         BHZ.LOG_ENABLED = currentLogLevel > LOG_LEVELS.NONE
 
-        logAt(LOG_LEVELS.INFO, "Environment", string.format(
-            "pz=%s bhz=%s side=%s isClient=%s isServer=%s debugFile=%s",
-            getGameVersion(), tostring(BHZ.VERSION), getSideLabel(), tostring(isClient()),
-            tostring(isServer()), DEBUG_LOG_DISPLAY_PATH))
-
-        logAt(LOG_LEVELS.INFO, "Sandbox", "BHZ " .. summarizeSimpleTable(SandboxVars.BarricadesHurtZombies))
-        logAt(LOG_LEVELS.INFO, "Sandbox", "ZombieLore " .. summarizeSimpleTable(SandboxVars.ZombieLore))
-        logAt(LOG_LEVELS.INFO, "Mods", getActiveModsSummary())
-
-        logAt(LOG_LEVELS.INFO, "Config", string.format(
-            "side=%s base=%.2f vehicleBase=%.2f mode=%s realHitRequired=true mults={wood=%.2f,metal=%.2f,heavy=%.2f,lightSpike=%.2f,heavySpike=%.2f,reinforced=%.2f} blood=%s debugMode=%s vehicleDebug=%s logLevel=%s debugFile=%s ZombieLore.Toughness=%s",
-            getSideLabel(), baseDamage, vehicleBaseDamage, tostring(mode), MaterialDamageMultiplier.WOOD, MaterialDamageMultiplier.METAL,
-            MaterialDamageMultiplier.METAL_HEAVY, MaterialDamageMultiplier.LIGHT_SPIKE,
-            MaterialDamageMultiplier.HEAVY_SPIKE, MaterialDamageMultiplier.REINFORCED,
-            tostring(BHZ.BLOOD_ENABLED), tostring(DEBUG_MODE), tostring(DEBUG_VEHICLES),
-            tostring(currentLogLevel), DEBUG_LOG_DISPLAY_PATH, zombieToughness))
-
-        logAt(LOG_LEVELS.INFO, "Events", string.format(
-            "registered onLoad=%s onZombieUpdate=%s onClientCommand=%s",
-            tostring(eventRegistration.onLoad), tostring(eventRegistration.onZombieUpdate),
-            tostring(eventRegistration.onClientCommand)))
+        emitDiagnosticsSnapshot("world_load", SandboxVars.BarricadesHurtZombies,
+            SandboxVars.ZombieLore)
 
         -- Log the configuration if debugging is enabled
         if DEBUG_MODE then
             debugPrint("BHZ Configuration loaded:")
-            debugPrint(string.format("  Base Damage: %.1f%%", baseDamage))
+            debugPrint(string.format("  Base Damage: %.2f (%.4f fixed HP before multipliers)", baseDamage, BHZ.THUMP_DMG))
             debugPrint(string.format("  Damage Mode: %d", mode))
             debugPrint(string.format("  Metal Multiplier: %.2fx", MaterialDamageMultiplier.METAL))
             debugPrint("  Real Hit Required: true")
-            debugPrint(string.format("  Log Level: %d", currentLogLevel))
+            debugPrint(string.format("  Log Level: %d (%s)",
+                getEffectiveLogLevelEnum(), getEffectiveLogSeverity()))
         end
     else
         -- If no sandbox settings found, use safe defaults
         debugPrint("No sandbox config => using defaults")
-        BHZ.THUMP_DMG = 0.05      -- 5% base damage
-        BHZ.VEHICLE_DMG = 0.05    -- 5% vehicle base damage
-        BHZ.THUMP_FUNC = checkNormalDamageSources
+        BHZ.THUMP_DMG = CURRENT_STRUCTURE_BASE_DAMAGE / 100
+        BHZ.VEHICLE_DMG = 0.05    -- fixed HP from the default sandbox value
+        BHZ.THUMP_FUNC = Tuning.selectThumpFunc(Tuning.DEFAULT_DAMAGE_MODE)
         BHZ.BLOOD_ENABLED = true
-        DAMAGE_MODE = 1
+        DAMAGE_MODE = Tuning.DEFAULT_DAMAGE_MODE
+        Tuning.toughnessScale = 1.0
         DEBUG_MODE = false
         DEBUG_VEHICLES = false
         BHZ.LOG_ENABLED = false
@@ -965,28 +1402,144 @@ local function onLoad()
 
     debugPrint("BHZ mod settings loaded")
 
-    -- Always print startup banner (dev build visibility)
-    local startupMessage = "[BHZ] BarricadesHurtZombies v" .. BHZ.VERSION .. " | PZ=" .. getGameVersion()
-        .. " | THUMP_DMG=" .. BHZ.THUMP_DMG
-        .. " VEHICLE_DMG=" .. BHZ.VEHICLE_DMG
-        .. " LogLevel=" .. currentLogLevel
-        .. " Blood=" .. tostring(BHZ.BLOOD_ENABLED)
-        .. " Side=" .. getDebugSideLabel()
+    -- Always print effective damage values so ordinary console.txt reports can
+    -- distinguish persisted sandbox balance from hit-detection failures.
+    local startupMessage = string.format(
+        "[BHZ] BarricadesHurtZombies v%s | PZ=%s | BaseDamage=%.2f " ..
+        "THUMP_DMG=%.4f wood=%.4fHP metal=%.4fHP@1x | VehicleBaseDamage=%.2f " ..
+        "VEHICLE_DMG=%.4f | LogLevel=%s LogSeverity=%s Blood=%s Side=%s " ..
+        "Mode=%s toughnessScale=%.4f",
+        tostring(BHZ.VERSION), getGameVersion(), BHZ.THUMP_DMG * 100,
+        BHZ.THUMP_DMG, BHZ.THUMP_DMG * Tuning.toughnessScale * MaterialDamageMultiplier.WOOD,
+        BHZ.THUMP_DMG * Tuning.toughnessScale * MaterialDamageMultiplier.METAL, BHZ.VEHICLE_DMG * 100,
+        BHZ.VEHICLE_DMG, tostring(getEffectiveLogLevelEnum()), getEffectiveLogSeverity(),
+        tostring(BHZ.BLOOD_ENABLED),
+        getDebugSideLabel(), tostring(Tuning.MODE_LABEL[DAMAGE_MODE]), Tuning.toughnessScale)
     print(startupMessage)
     BHZ.logToFile(startupMessage)
+    warnIfLegacyStructureDamage()
+end
+
+local function onDedicatedServerStarted()
+    -- Dedicated B42.20 servers do not trigger OnLoad. Initialize once from
+    -- their server lifecycle event; listen hosts retain the normal OnLoad path.
+    if isServer() and not isClient() and debugWorldSerial == 0 then
+        onLoad()
+    end
+end
+
+local function refreshRuntimeSandboxSettings()
+    local root = SandboxVars
+    local settings = root and root.BarricadesHurtZombies or nil
+    if not settings then return end
+
+    local baseDamage = clampNumber(settings.BaseDamage, CURRENT_STRUCTURE_BASE_DAMAGE, 0, 100)
+    local vehicleBaseDamage = clampNumber(settings.VehicleBaseDamage, 5, 0, 100)
+    local mode = clampNumber(settings.DamageMode, Tuning.DEFAULT_DAMAGE_MODE, 1, 6)
+    local newToughnessScale = Tuning.computeToughnessScale(root and root.ZombieLore or nil,
+        settings.ScaleByToughness == true)
+    local metal = clampNumber(settings.MetalMultiplier, DEFAULT_MULTIPLIERS.METAL, 1.0, 2.0)
+    local heavy = clampNumber(settings.MetalHeavyMultiplier, DEFAULT_MULTIPLIERS.METAL_HEAVY, 1.0, 2.0)
+    local lightSpike = clampNumber(settings.LightSpikeMultiplier, DEFAULT_MULTIPLIERS.LIGHT_SPIKE, 1.0, 2.0)
+    local heavySpike = clampNumber(settings.HeavySpikeMultiplier, DEFAULT_MULTIPLIERS.HEAVY_SPIKE, 1.0, 2.0)
+    local reinforced = clampNumber(settings.ReinforcedMultiplier, DEFAULT_MULTIPLIERS.REINFORCED, 1.0, 2.0)
+    local bloodEnabled = settings.BloodEffects ~= false
+    local debugMode = settings.DebugMode or false
+    local vehicleDebug = settings.VehicleDebugMode or false
+    local logLevel = math.max(0, clampNumber(settings.LogLevel, 1, 1, 6) - 1)
+    if (debugMode or vehicleDebug) and logLevel < LOG_LEVELS.DEBUG then
+        logLevel = LOG_LEVELS.DEBUG
+    end
+
+    local wasLogEnabled = BHZ.LOG_ENABLED
+    local changed = Tuning.toughnessScale ~= newToughnessScale
+        or BHZ.THUMP_DMG ~= baseDamage / 100
+        or BHZ.VEHICLE_DMG ~= vehicleBaseDamage / 100
+        or DAMAGE_MODE ~= mode
+        or MaterialDamageMultiplier.METAL ~= metal
+        or MaterialDamageMultiplier.METAL_HEAVY ~= heavy
+        or MaterialDamageMultiplier.LIGHT_SPIKE ~= lightSpike
+        or MaterialDamageMultiplier.HEAVY_SPIKE ~= heavySpike
+        or MaterialDamageMultiplier.REINFORCED ~= reinforced
+        or BHZ.BLOOD_ENABLED ~= bloodEnabled
+        or DEBUG_MODE ~= debugMode
+        or DEBUG_VEHICLES ~= vehicleDebug
+        or currentLogLevel ~= logLevel
+    if not changed then return end
+
+    if wasLogEnabled and logLevel == LOG_LEVELS.NONE then
+        writeDebugFileRaw(string.format(
+            "ts=%s [BHZCore/Session] LOGGING_DISABLED schemaVersion=%s runtimeId=%s worldId=%s configRevision=%s reason=runtime_change",
+            getDebugTimestamp(), tostring(LOG_SCHEMA_VERSION), tostring(debugRuntimeId),
+            tostring(debugWorldId), tostring(configRevision + 1)), true)
+        flushDebugLogBuffer()
+    end
+
+    BHZ.THUMP_DMG = baseDamage / 100
+    BHZ.VEHICLE_DMG = vehicleBaseDamage / 100
+    DAMAGE_MODE = mode
+    BHZ.THUMP_FUNC = Tuning.selectThumpFunc(mode)
+    Tuning.toughnessScale = newToughnessScale
+    Tuning.warnIfConstructionThumpDisabled(root and root.ZombieLore or nil, mode)
+    MaterialDamageMultiplier.METAL = metal
+    MaterialDamageMultiplier.METAL_HEAVY = heavy
+    MaterialDamageMultiplier.LIGHT_SPIKE = lightSpike
+    MaterialDamageMultiplier.HEAVY_SPIKE = heavySpike
+    MaterialDamageMultiplier.REINFORCED = reinforced
+    BHZ.BLOOD_ENABLED = bloodEnabled
+    DEBUG_MODE = debugMode
+    DEBUG_VEHICLES = vehicleDebug
+    currentLogLevel = logLevel
+    BHZ.LOG_ENABLED = currentLogLevel > LOG_LEVELS.NONE
+    configRevision = configRevision + 1
+
+    if BHZ.LOG_ENABLED then
+        emitDiagnosticsSnapshot(wasLogEnabled and "runtime_change" or "runtime_enable",
+            settings, root and root.ZombieLore or nil)
+    end
+    warnIfLegacyStructureDamage()
 end
 
 -- ########################################################################
 -- ##  DAMAGE APPLICATION (authoritative side only)
 -- ########################################################################
 
+local function removeZombieDamageStats(key)
+    if zombieDamageStats[key] ~= nil then
+        zombieDamageStats[key] = nil
+        zombieDamageStatsCount = math.max(0, zombieDamageStatsCount - 1)
+    end
+end
+
+local function pruneZombieDamageStats(forceCapacity)
+    local oldestKey
+    local oldestTick = math.huge
+    for key, entry in pairs(zombieDamageStats) do
+        local lastSeenTick = tonumber(entry.lastSeenTick) or 0
+        if worldTickSerial - lastSeenTick >= DAMAGE_STATS_TTL_TICKS then
+            removeZombieDamageStats(key)
+        elseif lastSeenTick < oldestTick then
+            oldestTick = lastSeenTick
+            oldestKey = key
+        end
+    end
+    if forceCapacity and zombieDamageStatsCount >= DAMAGE_STATS_MAX_ENTRIES and oldestKey then
+        removeZombieDamageStats(oldestKey)
+    end
+end
+
 local function getZombieDamageStats(zombieId)
     local key = tostring(zombieId)
     local entry = zombieDamageStats[key]
     if not entry then
-        entry = { hits = 0, computedTotal = 0, actualTotal = 0 }
+        if zombieDamageStatsCount >= DAMAGE_STATS_MAX_ENTRIES then
+            pruneZombieDamageStats(true)
+        end
+        entry = { hits = 0, computedTotal = 0, actualTotal = 0, lastSeenTick = worldTickSerial }
         zombieDamageStats[key] = entry
+        zombieDamageStatsCount = zombieDamageStatsCount + 1
     end
+    entry.lastSeenTick = worldTickSerial
     return entry
 end
 
@@ -995,18 +1548,27 @@ local function detailValue(detail, key, fallback)
     return fallback
 end
 
-local function clearZombieHitSignals(zombieId)
-    local idNeedle = ":" .. tostring(zombieId) .. ":"
-    for key in pairs(zombieHitSignals) do
-        if string.find(key, idNeedle, 1, true) then
-            zombieHitSignals[key] = nil
-        end
-    end
-    zombieHitSubjects[tostring(zombieId)] = nil
-end
-
 -- Apply a specific health value directly. The caller must already be on an
 -- authoritative simulation side, or be applying an idempotent server target.
+-- Off-screen SP zombies can still have a deferred persistent outfit when BHZ
+-- kills them. Vanilla DoZombieInventory initializes it on a server only; in SP
+-- it copies the existing visuals. Materialize the assigned outfit before Kill
+-- takes that inventory snapshot. Never reroll an outfit or rebuild inventory.
+function BHZ.prepareOutfitForDeath(zombie)
+    if isClient() or isServer() then return end
+    local ok, err = pcall(function()
+        if zombie:isReanimatedPlayer() or zombie:wasFakeDead()
+           or zombie:isOnKillDone() or zombie:isPersistentOutfitInit() then return end
+        local outfitId = zombie:getPersistentOutfitID()
+        if outfitId and outfitId ~= 0 then
+            zombie:dressInPersistentOutfitID(outfitId)
+        end
+    end)
+    if not ok then
+        logAt(LOG_LEVELS.WARN, "Kill", "OUTFIT_PREPARE_FAILED error=" .. tostring(err))
+    end
+end
+
 local function applyHealthLocally(zombie, zombieId, oldHealth, newHealth, damage, bloodIntensity, materialType, source, showBlood, detail)
     if showBlood == nil then showBlood = true end
     if newHealth < 0 then newHealth = 0 end
@@ -1036,12 +1598,16 @@ local function applyHealthLocally(zombie, zombieId, oldHealth, newHealth, damage
         local vehicleLabel = tostring(detailValue(detail, "vehicle", "nil"))
         local partLabel = tostring(detailValue(detail, "part", "nil"))
         local eventLabel = tostring(detailValue(detail, "event", "none"))
-        local readableFormula = formatFormula("base", baseDamage, materialLabel, materialMult, objectMult)
+        local baseLabel = source == "vehicle" and "vehicleBase" or "base"
+        local readableFormula = formatFormula(baseLabel, baseDamage, materialLabel, materialMult,
+            objectMult)
 
         BHZ.log(string.format(
-            "TICK side=%s zombie=%s hit=%s src=%s event=%s hp %.3f -> %.3f damage=%.4f actualRemoved=%.4f computedDmg=%.4f totals removed=%.4f computed=%.4f totalRemoved=%.4f totalComputed=%.4f readableFormula=(%s) formula=%s base=%.4f material=%s materialMult=%.3f objectMult=%s oldHp=%.3f newHp=%.3f cooldown=%s effectiveCooldown=%s timeScale=%s target=[%s] vehicle=[%s] part=%s blood=%s",
+            "TICK side=%s zombie=%s hit=%s src=%s event=%s eventCount=%s eventCountModel=%s hp %.3f -> %.3f damage=%.4f actualRemoved=%.4f computedDmg=%.4f totals removed=%.4f computed=%.4f totalRemoved=%.4f totalComputed=%.4f readableFormula=(%s) formula=%s base=%.4f material=%s materialMult=%.3f objectMult=%s oldHp=%.3f newHp=%.3f cooldown=%s effectiveCooldown=%s timeScale=%s target=[%s] vehicle=[%s] part=%s blood=%s",
             getSideLabel(), tostring(zombieId), tostring(tickStats.hits), tostring(source),
-            eventLabel, oldHealth, newHealth, damage, actualRemoved, damage, tickStats.actualTotal,
+            eventLabel, tostring(detailValue(detail, "eventCount", 1)),
+            tostring(detailValue(detail, "eventCountModel", "per_callback")),
+            oldHealth, newHealth, damage, actualRemoved, damage, tickStats.actualTotal,
             tickStats.computedTotal, tickStats.actualTotal, tickStats.computedTotal,
             readableFormula, formula, baseDamage, materialLabel, materialMult,
             tostring(objectMult), oldHealth, newHealth, tostring(cooldown),
@@ -1050,17 +1616,21 @@ local function applyHealthLocally(zombie, zombieId, oldHealth, newHealth, damage
     end
 
     if newHealth <= 0 then
-        zombieDamageCooldowns[zombieId] = nil
-        zombieDamageStats[tostring(zombieId)] = nil
-        clearZombieHitSignals(zombieId)
+        BHZ.prepareOutfitForDeath(zombie)
+        removeZombieDamageStats(tostring(zombieId))
         zombie:setHealth(0)
-        local cell = zombie:getCell()
-        if cell then
-            pcall(zombie.Kill, zombie, zombie)
+        -- This is environmental damage, not a kill by the zombie itself.
+        -- Kill() is idempotent through IsoGameCharacter.isOnKillDone and must
+        -- run on the server even when owner health sync reached zero first, so
+        -- corpse inventory and OnZombieDead are finalized authoritatively.
+        local okKill, killError = pcall(zombie.Kill, zombie, nil, BHZ.BLOOD_ENABLED)
+        if not okKill then
+            logAt(LOG_LEVELS.ERROR, "Kill", string.format(
+                "KILL_FINALIZE_FAILED side=%s zombie=%s error=%s",
+                getSideLabel(), tostring(zombieId), tostring(killError)))
         end
         if currentLogLevel >= LOG_LEVELS.DEBUG then
             BHZ.log("Killed zombie " .. tostring(zombieId) .. " (hp=" .. oldHealth .. "->0)", "Kill")
-            stats.zombieKills = stats.zombieKills + 1
         end
     else
         zombie:setHealth(newHealth)
@@ -1070,7 +1640,42 @@ local function applyHealthLocally(zombie, zombieId, oldHealth, newHealth, damage
         end
     end
 
-    return newHealth
+    local okReadback, hpReadback = pcall(zombie.getHealth, zombie)
+    hpReadback = okReadback and tonumber(hpReadback) or nil
+    local observedRemoved = hpReadback and math.max(0, oldHealth - hpReadback) or "unknown"
+    local hitId = detailValue(detail, "hitId", "none")
+    logAt(LOG_LEVELS.DEBUG, "Damage", string.format(
+        "HIT_APPLY schemaVersion=%s runtimeId=%s worldId=%s hitId=%s signalId=%s clientHitSeq=%s routeSeq=%s side=%s zombie=%s eventCount=%s eventCountModel=%s hpBefore=%.4f requestedDamage=%.4f requestedTargetHp=%.4f hpReadback=%s actualRemoved=%s killed=%s",
+        tostring(LOG_SCHEMA_VERSION), tostring(debugRuntimeId), tostring(debugWorldId),
+        tostring(hitId), tostring(detailValue(detail, "signalId", "none")),
+        tostring(detailValue(detail, "clientHitSeq", "none")),
+        tostring(detailValue(detail, "routeSeq", "none")), getSideLabel(),
+        tostring(zombieId), tostring(detailValue(detail, "eventCount", 1)),
+        tostring(detailValue(detail, "eventCountModel", "per_callback")), oldHealth, damage, newHealth,
+        hpReadback and string.format("%.4f", hpReadback) or "unknown",
+        type(observedRemoved) == "number" and string.format("%.4f", observedRemoved)
+            or tostring(observedRemoved), tostring(newHealth <= 0)))
+
+    if hpReadback and math.abs(hpReadback - newHealth) > 0.0005 then
+        logAt(LOG_LEVELS.WARN, "Damage", string.format(
+            "HEALTH_WRITE_DIVERGENCE hitId=%s zombie=%s expected=%.4f observed=%.4f",
+            tostring(hitId), tostring(zombieId), newHealth, hpReadback))
+    end
+    if currentLogLevel >= LOG_LEVELS.WARN then
+        healthVerificationSequence = healthVerificationSequence + 1
+        local verificationKey = tostring(hitId) .. ":" .. tostring(healthVerificationSequence)
+        pendingHealthVerification[verificationKey] = {
+            zombie = zombie,
+            zombieId = zombieId,
+            expected = hpReadback or newHealth,
+            hitId = hitId,
+            verifyAfterTick = worldTickSerial + 1,
+            retentionAfterTick = worldTickSerial + 60,
+            checkpoint = "next_tick",
+        }
+    end
+
+    return hpReadback or newHealth
 end
 
 -- Apply damage directly to the zombie. Runs on SP, server-owned zombies, or
@@ -1105,6 +1710,10 @@ local function dispatchZombieDamage(zombie, zombieId, damage, bloodIntensity, ma
         return
     end
 
+    detail = detail or {}
+    detail.worldId = detail.worldId or debugWorldId
+    detail.worldTick = detail.worldTick or worldTickSerial
+
     -- Server-side (dedicated or listen) and SP all apply locally
     if isServer() or not isClient() then
         applyDamageLocally(zombie, zombieId, damage, bloodIntensity, materialType, source, nil, detail)
@@ -1112,6 +1721,11 @@ local function dispatchZombieDamage(zombie, zombieId, damage, bloodIntensity, ma
     end
     -- Pure client: forward to server via RPC
     if type(zombieId) ~= "number" or zombieId <= 0 then return end
+    ensureDebugIdentity()
+    clientHitSequence = clientHitSequence + 1
+    detail.clientHitSeq = clientHitSequence
+    detail.hitId = detail.hitId
+        or (tostring(debugRuntimeId) .. ":clientHit:" .. tostring(clientHitSequence))
     local targetHealth = applyDamageLocally(zombie, zombieId, damage, bloodIntensity, materialType, source, false, detail)
     sendClientCommand("BHZ", "applyDamage", {
         id = zombieId,
@@ -1128,14 +1742,45 @@ local function dispatchZombieDamage(zombie, zombieId, damage, bloodIntensity, ma
         cooldown = detailValue(detail, "cooldown", nil),
         effectiveCooldown = detailValue(detail, "effectiveCooldown", nil),
         timeScale = detailValue(detail, "timeScale", nil),
+        timeMultSource = detailValue(detail, "timeMultSource", nil),
+        eventCount = detailValue(detail, "eventCount", nil),
+        eventCountModel = detailValue(detail, "eventCountModel", nil),
         target = detailValue(detail, "target", nil),
+        targetType = detailValue(detail, "targetType", nil),
+        targetX = detailValue(detail, "targetX", nil),
+        targetY = detailValue(detail, "targetY", nil),
+        targetZ = detailValue(detail, "targetZ", nil),
         vehicle = detailValue(detail, "vehicle", nil),
+        vehicleX = detailValue(detail, "vehicleX", nil),
+        vehicleY = detailValue(detail, "vehicleY", nil),
+        vehicleZ = detailValue(detail, "vehicleZ", nil),
         part = detailValue(detail, "part", nil),
         event = detailValue(detail, "event", nil),
+        routeSeq = detailValue(detail, "routeSeq", nil),
+        timeMultSource = detailValue(detail, "timeMultSource", nil),
+        signalId = detailValue(detail, "signalId", nil),
+        hitId = detailValue(detail, "hitId", nil),
+        clientHitSeq = detailValue(detail, "clientHitSeq", nil),
+        authorityFamily = detailValue(detail, "authorityFamily", nil),
+        authorityDecision = detailValue(detail, "authorityDecision", nil),
+        resolution = detailValue(detail, "resolution", nil),
+        correlationKey = detailValue(detail, "correlationKey", nil),
+        callbackTs = detailValue(detail, "callbackTs", nil),
+        sourceLocal = detailValue(detail, "sourceLocal", nil),
+        sourceRemote = detailValue(detail, "sourceRemote", nil),
+        ownerPresent = detailValue(detail, "ownerPresent", nil),
+        targetHealthObserved = detailValue(detail, "targetHealthObserved", nil),
+        worldId = detailValue(detail, "worldId", debugWorldId),
+        worldTick = detailValue(detail, "worldTick", worldTickSerial),
     })
     logAt(LOG_LEVELS.DEBUG, "MP", string.format(
-        "RPC_SEND side=%s zombie=%s targetHp=%.3f dmg=%.4f src=%s %s",
-        getSideLabel(), tostring(zombieId), targetHealth, damage, source, getZombieOwnerLabel(zombie)))
+        "RPC_SEND hitId=%s clientHitSeq=%s side=%s zombie=%s targetHp=%.3f dmg=%.4f src=%s %s",
+        tostring(detail.hitId), tostring(detail.clientHitSeq), getSideLabel(),
+        tostring(zombieId), targetHealth, damage, source, getZombieOwnerLabel(zombie)))
+end
+
+local function getNowMs()
+    return tonumber(getDebugTimestamp()) or 0
 end
 
 local function warnHitSignalUnavailable(source, status)
@@ -1147,429 +1792,1564 @@ local function warnHitSignalUnavailable(source, status)
         tostring(source), tostring(status)))
 end
 
-local function makeSignalKey(source, id, subjectLabel)
-    return tostring(source) .. ":" .. tostring(id) .. ":" .. tostring(subjectLabel)
+local function getZombieId(zombie)
+    if not zombie then return nil end
+    local ok, id = pcall(zombie.getOnlineID, zombie)
+    if ok and tonumber(id) and tonumber(id) > 0 then return tonumber(id) end
+    return tostring(zombie)
 end
 
-local function readZombieThumpCondition(zombie)
-    if not zombie then return nil, "missing_zombie" end
-
-    local okCondition, condition = pcall(zombie.getThumpCondition, zombie)
-    if not okCondition then
-        return nil, "getThumpCondition_error:" .. tostring(condition)
-    end
-
-    condition = tonumber(condition)
-    if condition == nil then
-        return nil, "missing_thumpCondition"
-    end
-
-    return condition, "ok"
+local function getZombieOwner(zombie)
+    if not zombie or not zombie.getOwner then return nil end
+    local ok, owner = pcall(zombie.getOwner, zombie)
+    if ok then return owner end
+    return nil
 end
 
--- Vanilla ThumpState writes the hit object's condition onto the zombie after
--- a real structure thump. Track that per zombie, so a shared door health drop
--- does not damage every zombie touching the same door.
-local function shouldProcessStructureHit(zombie, zombieId, subjectLabel)
-    local condition, status = readZombieThumpCondition(zombie)
-    if condition == nil then
-        warnHitSignalUnavailable("thump", status)
-        return false, "unavailable:" .. tostring(status)
-    end
-
-    local now = getTimestampMs()
-    local key = makeSignalKey("thump", zombieId, subjectLabel)
-    local subjectKey = tostring(zombieId)
-    local subjectEntry = zombieHitSubjects[subjectKey]
-    local entry = zombieHitSignals[key]
-    if (not subjectEntry) or subjectEntry.subject ~= subjectLabel then
-        zombieHitSubjects[subjectKey] = { subject = subjectLabel, lastSeen = now }
-        zombieHitSignals[key] = { condition = condition, lastSeen = now }
-        logAt(LOG_LEVELS.TRACE, "HitSignal", string.format(
-            "PRIME_STRUCTURE_SIGNAL side=%s zombie=%s condition=%.4f reason=target_change subject=[%s]",
-            getSideLabel(), tostring(zombieId), condition, tostring(subjectLabel)))
-        return false, "prime"
-    end
-
-    subjectEntry.lastSeen = now
-    if not entry then
-        zombieHitSignals[key] = { condition = condition, lastSeen = now }
-        logAt(LOG_LEVELS.TRACE, "HitSignal", string.format(
-            "PRIME_STRUCTURE_SIGNAL side=%s zombie=%s condition=%.4f subject=[%s]",
-            getSideLabel(), tostring(zombieId), condition, tostring(subjectLabel)))
-        return false, "prime"
-    end
-
-    entry.lastSeen = now
-    if condition < (entry.condition - HIT_SIGNAL_EPSILON) then
-        entry.condition = condition
-        return true, "ZombieThumpCondition"
-    end
-
-    if condition > (entry.condition + HIT_SIGNAL_EPSILON) then
-        logAt(LOG_LEVELS.TRACE, "HitSignal", string.format(
-            "RESET_STRUCTURE_SIGNAL side=%s zombie=%s old=%.4f new=%.4f subject=[%s]",
-            getSideLabel(), tostring(zombieId), entry.condition, condition, tostring(subjectLabel)))
-        entry.condition = condition
-    else
-        logAt(LOG_LEVELS.TRACE, "HitSignal", string.format(
-            "SKIP_NO_STRUCTURE_HIT side=%s zombie=%s condition=%.4f subject=[%s]",
-            getSideLabel(), tostring(zombieId), condition, tostring(subjectLabel)))
-    end
-
-    return false, "waiting"
+local function getZombieOwnerPlayer(zombie)
+    if not zombie or not zombie.getOwnerPlayer then return nil end
+    local ok, player = pcall(zombie.getOwnerPlayer, zombie)
+    if ok then return player end
+    return nil
 end
 
-local function readVehicleWindowHealth(window)
-    if not window then return nil, "missing_window" end
-    local okHealth, health = pcall(window.getHealth, window)
-    if not okHealth then
-        return nil, "getWindowHealth_error:" .. tostring(health)
-    end
-    health = tonumber(health)
-    if health == nil then return nil, "missing_windowHealth" end
-    return health, "ok"
+local function getZombieLocalFlag(zombie)
+    if not zombie or not zombie.isLocal then return "unavailable" end
+    local okLocal, localValue = pcall(zombie.isLocal, zombie)
+    if not okLocal then return "error" end
+    return localValue == true and "true" or "false"
 end
 
-local function readVehiclePartCondition(part)
-    if not part then return nil, "missing_part" end
-    local okCondition, condition = pcall(part.getCondition, part)
-    if not okCondition then
-        return nil, "getPartCondition_error:" .. tostring(condition)
+local function findZombieById(zombieId)
+    if type(zombieId) ~= "number" or zombieId <= 0 then return nil end
+    local cell = getCell and getCell() or nil
+    if not cell then return nil end
+    local list = cell:getZombieList()
+    if not list then return nil end
+    for i = 0, list:size() - 1 do
+        local zombie = list:get(i)
+        if zombie and zombie:getOnlineID() == zombieId then return zombie end
     end
-    condition = tonumber(condition)
-    if condition == nil then return nil, "missing_partCondition" end
-    return condition, "ok"
+    return nil
 end
 
-local function getVehicleHitMetric(vehicleLabel, part, window)
-    local partLabel = getPartLabel(part)
+local function targetMatchesSoundSquare(target, x, y, z)
+    if not target or x == nil or y == nil or z == nil or not target.getSquare then return false end
+    local okSquare, square = pcall(target.getSquare, target)
+    if not okSquare or not square then return false end
+    return tonumber(square:getX()) == tonumber(x)
+        and tonumber(square:getY()) == tonumber(y)
+        and tonumber(square:getZ()) == tonumber(z)
+end
 
-    if window then
-        local health, status = readVehicleWindowHealth(window)
-        if health == nil then
-            return nil, status, partLabel
+local function isStructureTarget(target)
+    if not target then return false end
+    return instanceof(target, "IsoThumpable")
+        or instanceof(target, "IsoBarricade")
+        or instanceof(target, "IsoDoor")
+        or instanceof(target, "IsoWindow")
+end
+
+local function inferStructureTargetFromSoundSquare(zombie, x, y, z)
+    if not isServer() or x == nil or y == nil or z == nil or not getCell then return nil end
+    local okCell, cell = pcall(getCell)
+    if not okCell or not cell or not cell.getGridSquare then return nil end
+    local okSquare, square = pcall(cell.getGridSquare, cell,
+        math.floor(tonumber(x) or 0), math.floor(tonumber(y) or 0), math.floor(tonumber(z) or 0))
+    if not okSquare or not square then return nil end
+
+    local candidates = {}
+    local seen = {}
+    local function inspectList(list)
+        if not list then return end
+        local okSize, size = pcall(list.size, list)
+        if not okSize or not size then return end
+        for i = 0, size - 1 do
+            local okGet, object = pcall(list.get, list, i)
+            if okGet and object then
+                local resolved = object
+                if object.getThumpableFor then
+                    local okResolved, thumpable = pcall(object.getThumpableFor, object, zombie)
+                    if okResolved and thumpable then resolved = thumpable end
+                end
+                local key = tostring(resolved)
+                if isStructureTarget(resolved) and targetMatchesSoundSquare(resolved, x, y, z)
+                   and not seen[key] then
+                    seen[key] = true
+                    local score = 1
+                    if instanceof(resolved, "IsoBarricade") then score = 4
+                    elseif instanceof(resolved, "IsoDoor") or instanceof(resolved, "IsoThumpable") then score = 3
+                    elseif instanceof(resolved, "IsoWindow") then score = 2 end
+                    candidates[#candidates + 1] = { target = resolved, score = score }
+                end
+            end
         end
-        return {
-            key = "vehicle:" .. tostring(vehicleLabel) .. ":window:" .. tostring(partLabel),
-            value = health,
-            partLabel = partLabel,
-            event = "VehicleWindowDamage",
-        }, "ok", partLabel
     end
 
-    if part then
-        local condition, status = readVehiclePartCondition(part)
-        if condition == nil then
-            return nil, status, partLabel
+    if square.getObjects then
+        local okObjects, objects = pcall(square.getObjects, square)
+        if okObjects then inspectList(objects) end
+    end
+    if square.getSpecialObjects then
+        local okSpecial, special = pcall(square.getSpecialObjects, square)
+        if okSpecial then inspectList(special) end
+    end
+    if #candidates == 0 then return nil end
+    -- A sound square is not an object identity. Do not guess between a door,
+    -- window, or barricade when the server has lost the actual thump target.
+    if #candidates > 1 then
+        logAt(LOG_LEVELS.DEBUG, "MP", string.format(
+            "SERVER_TARGET_AMBIGUOUS zombie=%s candidates=%s sound=%s,%s,%s action=skip_damage",
+            tostring(getZombieId(zombie)), tostring(#candidates), tostring(x), tostring(y), tostring(z)))
+        return nil
+    end
+    logAt(LOG_LEVELS.DEBUG, "MP", string.format(
+        "SERVER_TARGET_INFERRED zombie=%s candidates=%s sound=%s,%s,%s target=[%s]",
+        tostring(getZombieId(zombie)), tostring(#candidates), tostring(x), tostring(y), tostring(z),
+        getTargetLabel(candidates[1].target)))
+    return candidates[1].target
+end
+
+local function resolveThumpTarget(zombie, soundX, soundY, soundZ)
+    if not zombie then return nil end
+    local okTarget, target = pcall(zombie.getThumpTarget, zombie)
+    if not okTarget then target = nil end
+    local resolution = "zombie_target"
+    if okTarget and target and target.getThumpableFor then
+        local okResolved, resolved = pcall(target.getThumpableFor, target, zombie)
+        if okResolved and resolved then
+            if resolved ~= target then resolution = "redirect" end
+            target = resolved
         end
-        return {
-            key = "vehicle:" .. tostring(vehicleLabel) .. ":part:" .. tostring(partLabel),
-            value = condition,
-            partLabel = partLabel,
-            event = "VehiclePartDamage",
-        }, "ok", partLabel
     end
-
-    return nil, "missing_vehicle_damage_target", partLabel
-end
-
--- Vehicle damage is observed from the actual window/part health that vanilla
--- reduced. The signal is shared per vehicle part to avoid giving the same
--- single vehicle hit to every zombie currently in AttackVehicleState.
-local function shouldProcessVehicleHit(zombieId, vehicleLabel, metric)
-    if not metric then return false, "missing_metric" end
-
-    local now = getTimestampMs()
-    local entry = vehicleHitSignals[metric.key]
-    if not entry then
-        vehicleHitSignals[metric.key] = { value = metric.value, lastSeen = now }
-        logAt(LOG_LEVELS.TRACE, "HitSignal", string.format(
-            "PRIME_VEHICLE_SIGNAL side=%s zombie=%s value=%.4f vehicle=[%s] part=%s event=%s",
-            getSideLabel(), tostring(zombieId), metric.value, tostring(vehicleLabel),
-            tostring(metric.partLabel), tostring(metric.event)))
-        return false, "prime"
+    if okTarget and target
+       and (soundX == nil or targetMatchesSoundSquare(target, soundX, soundY, soundZ)) then
+        return target, resolution
     end
-
-    entry.lastSeen = now
-    if metric.value < (entry.value - HIT_SIGNAL_EPSILON) then
-        entry.value = metric.value
-        return true, metric.event
-    end
-
-    if metric.value > (entry.value + HIT_SIGNAL_EPSILON) then
-        logAt(LOG_LEVELS.TRACE, "HitSignal", string.format(
-            "RESET_VEHICLE_SIGNAL side=%s zombie=%s old=%.4f new=%.4f vehicle=[%s] part=%s event=%s",
-            getSideLabel(), tostring(zombieId), entry.value, metric.value,
-            tostring(vehicleLabel), tostring(metric.partLabel), tostring(metric.event)))
-        entry.value = metric.value
-    else
-        logAt(LOG_LEVELS.TRACE, "HitSignal", string.format(
-            "SKIP_NO_VEHICLE_HIT side=%s zombie=%s value=%.4f vehicle=[%s] part=%s event=%s",
-            getSideLabel(), tostring(zombieId), metric.value, tostring(vehicleLabel),
-            tostring(metric.partLabel), tostring(metric.event)))
-    end
-
-    return false, "waiting"
-end
-
--- ########################################################################
--- ##  DAMAGE HANDLERS - OnZombieUpdate (Thump + Vehicle)
--- ########################################################################
-
--- Both handlers use OnZombieUpdate which fires per-zombie per-tick on the side
--- that owns the zombie's simulation (server for server-owned, client for
--- client-delegated). Vehicle detection uses zombie:getTarget():getVehicle()
--- (AttackVehicleState targets a player inside a vehicle, not the vehicle).
-
-local function handleThumpDamage(zombie)
-    local thump_target = zombie:getThumpTarget()
-    if not thump_target then return end
-    -- Skip vehicles - handled by handleVehicleDamage via AttackVehicleState
-    if instanceof(thump_target, "BaseVehicle") then return end
-
-    -- Gate on a Lua-visible vanilla hit result. No state-plus-timer gameplay fallback.
-    local zombieId = zombie:getOnlineID()
-    if not zombieId or zombieId <= 0 then zombieId = tostring(zombie) end
-    local targetLabel = getTargetLabel(thump_target)
-    if DAMAGE_MODE == 3 then
-        logAt(LOG_LEVELS.TRACE, "Thump", string.format(
-            "SKIP_DISABLED side=%s zombie=%s hp=%.3f target=[%s]",
-            getSideLabel(), tostring(zombieId), zombie:getHealth(), targetLabel))
-        return
-    end
-    local shouldProcessHit, eventLabel = shouldProcessStructureHit(zombie, zombieId, targetLabel)
-    if not shouldProcessHit then return end
-
-    local effectiveCooldown, timeScale = 0, getGameTimeScale()
-
-    -- Filter check (runs BEFORE material detection to avoid wasted work and
-    -- debug spam for targets that won't receive damage). ModData override
-    -- bypasses the filter.
-    local damage_multiplier = thump_target:getModData().BarricadeDamageMultiplier
-    if not damage_multiplier then
-        if BHZ.THUMP_FUNC and not BHZ.THUMP_FUNC(thump_target) then
+    local inferred = inferStructureTargetFromSoundSquare(zombie, soundX, soundY, soundZ)
+    if inferred then return inferred, "sound_square_infer" end
+    if target and soundX ~= nil and isStructureTarget(target) then
+        local targetX, targetY, targetZ = getTargetCoordinates(target)
+        local sx, sy, sz = tonumber(soundX), tonumber(soundY), tonumber(soundZ)
+        if targetX and sx and sy and sz and math.abs(targetX - sx) <= 1
+           and math.abs(targetY - sy) <= 1 and targetZ == sz then
+            -- A barricade can remove itself before its synchronous world sound
+            -- is observed. The door/window that redirected the thump remains
+            -- on the immediately adjacent square and is the only safe fallback.
             logAt(LOG_LEVELS.TRACE, "Thump", string.format(
-                "SKIP_FILTER side=%s zombie=%s hp=%.3f target=[%s]",
-                getSideLabel(), tostring(zombieId), zombie:getHealth(), getTargetLabel(thump_target)))
-            return
+                "ADJACENT_REDIRECT_FALLBACK zombie=%s sound=%s,%s,%s target=[%s]",
+                tostring(getZombieId(zombie)), tostring(soundX), tostring(soundY),
+                tostring(soundZ), getTargetLabel(target)))
+            return target, "adjacent_fallback"
         end
     end
+    if soundX ~= nil then return nil end
+    return target, target and resolution or "missing"
+end
 
-    -- Calculate damage (material detection only runs for targets that passed the filter)
-    local materialType = getMaterialType(thump_target)
+local function readObjectDamageMultiplier(target)
+    if not target or not target.getModData then return nil, false end
+    local okData, modData = pcall(target.getModData, target)
+    if not okData or not modData then return nil, false end
+    local raw = modData.BarricadeDamageMultiplier
+    if raw == nil then return nil, false end
+    local multiplier = tonumber(raw)
+    if not multiplier or multiplier ~= multiplier or multiplier < 0 or multiplier == math.huge then
+        logAt(LOG_LEVELS.WARN, "Config", string.format(
+            "INVALID_OBJECT_MULTIPLIER target=[%s] value=%s action=ignore",
+            getTargetLabel(target), tostring(raw)))
+        return nil, false
+    end
+    return math.min(multiplier, 1000.0), true
+end
+
+local function detailFromArgs(args)
+    args = type(args) == "table" and args or {}
+    return {
+        formula = args.formula,
+        base = tonumber(args.base),
+        material = args.mat or args.material,
+        materialMult = tonumber(args.materialMult),
+        objectMult = tonumber(args.objectMult),
+        objectMultRaw = args.objectMultRaw,
+        cooldown = args.cooldown,
+        effectiveCooldown = args.effectiveCooldown,
+        timeScale = args.timeScale,
+        timeMultSource = args.timeMultSource,
+        eventCount = tonumber(args.eventCount),
+        eventCountModel = args.eventCountModel,
+        target = args.target,
+        targetType = args.targetType,
+        targetX = tonumber(args.targetX),
+        targetY = tonumber(args.targetY),
+        targetZ = tonumber(args.targetZ),
+        vehicle = args.vehicle,
+        vehicleX = tonumber(args.vehicleX),
+        vehicleY = tonumber(args.vehicleY),
+        vehicleZ = tonumber(args.vehicleZ),
+        part = args.part,
+        event = args.event,
+        routeSeq = tonumber(args.routeSeq),
+        signalId = args.signalId,
+        hitId = args.hitId,
+        clientHitSeq = tonumber(args.clientHitSeq),
+        authorityFamily = args.authorityFamily,
+        authorityDecision = args.authorityDecision,
+        resolution = args.resolution,
+        correlationKey = args.correlationKey,
+        callbackTs = args.callbackTs,
+        sourceLocal = args.sourceLocal,
+        sourceRemote = args.sourceRemote,
+        ownerPresent = args.ownerPresent,
+        targetHealthObserved = tonumber(args.targetHealthObserved),
+        worldId = args.worldId,
+        worldTick = tonumber(args.worldTick),
+    }
+end
+
+local function makeDamageArgs(zombieId, damage, bloodIntensity, materialType, source, detail)
+    return {
+        id = zombieId,
+        dmg = damage,
+        blood = bloodIntensity,
+        src = source,
+        mat = materialType,
+        formula = detailValue(detail, "formula", nil),
+        base = detailValue(detail, "base", nil),
+        materialMult = detailValue(detail, "materialMult", nil),
+        objectMult = detailValue(detail, "objectMult", nil),
+        objectMultRaw = detailValue(detail, "objectMultRaw", nil),
+        cooldown = detailValue(detail, "cooldown", nil),
+        effectiveCooldown = detailValue(detail, "effectiveCooldown", nil),
+        timeScale = detailValue(detail, "timeScale", nil),
+        timeMultSource = detailValue(detail, "timeMultSource", nil),
+        eventCount = detailValue(detail, "eventCount", nil),
+        eventCountModel = detailValue(detail, "eventCountModel", nil),
+        target = detailValue(detail, "target", nil),
+        targetType = detailValue(detail, "targetType", nil),
+        targetX = detailValue(detail, "targetX", nil),
+        targetY = detailValue(detail, "targetY", nil),
+        targetZ = detailValue(detail, "targetZ", nil),
+        vehicle = detailValue(detail, "vehicle", nil),
+        vehicleX = detailValue(detail, "vehicleX", nil),
+        vehicleY = detailValue(detail, "vehicleY", nil),
+        vehicleZ = detailValue(detail, "vehicleZ", nil),
+        part = detailValue(detail, "part", nil),
+        event = detailValue(detail, "event", nil),
+        routeSeq = detailValue(detail, "routeSeq", nil),
+        signalId = detailValue(detail, "signalId", nil),
+        hitId = detailValue(detail, "hitId", nil),
+        clientHitSeq = detailValue(detail, "clientHitSeq", nil),
+        authorityFamily = detailValue(detail, "authorityFamily", nil),
+        authorityDecision = detailValue(detail, "authorityDecision", nil),
+        resolution = detailValue(detail, "resolution", nil),
+        correlationKey = detailValue(detail, "correlationKey", nil),
+        callbackTs = detailValue(detail, "callbackTs", nil),
+        sourceLocal = detailValue(detail, "sourceLocal", nil),
+        sourceRemote = detailValue(detail, "sourceRemote", nil),
+        ownerPresent = detailValue(detail, "ownerPresent", nil),
+        targetHealthObserved = detailValue(detail, "targetHealthObserved", nil),
+        worldId = detailValue(detail, "worldId", debugWorldId),
+        worldTick = detailValue(detail, "worldTick", worldTickSerial),
+    }
+end
+
+local function routeDamageToOwningClient(zombie, zombieId, damage, bloodIntensity, materialType, source, detail)
+    if not sendServerCommand or type(zombieId) ~= "number" or zombieId <= 0 then
+        warnHitSignalUnavailable(source, "server_route_unavailable")
+        return false
+    end
+
+    serverRouteSequence = serverRouteSequence + 1
+    local sequence = serverRouteSequence
+    detail.routeSeq = sequence
+    ensureDebugIdentity()
+    detail.hitId = detail.hitId or (tostring(debugRuntimeId) .. ":route:" .. tostring(sequence))
+    detail.worldId = detail.worldId or debugWorldId
+    detail.worldTick = detail.worldTick or worldTickSerial
+    local args = makeDamageArgs(zombieId, damage, bloodIntensity, materialType, source, detail)
+    local key = tostring(zombieId) .. ":" .. tostring(sequence)
+    local ownerPlayer = getZombieOwnerPlayer(zombie)
+    local routeBaseHealth = tonumber(zombie:getHealth()) or 0
+    for _, existing in pairs(pendingServerRouteCommands) do
+        if tonumber(existing.args and existing.args.id) == zombieId
+           and tonumber(existing.targetHealth) ~= nil then
+            routeBaseHealth = math.min(routeBaseHealth, tonumber(existing.targetHealth))
+        end
+    end
+    local routeTargetHealth = math.max(0, routeBaseHealth - damage)
+    serverRoutedDamage[key] = {
+        damage = damage,
+        player = nil,
+        targetHealth = routeTargetHealth,
+        expires = getNowMs() + ROUTED_DAMAGE_TTL_MS,
+    }
+    local pending = {
+        zombie = zombie,
+        args = args,
+        expires = getNowMs() + ROUTED_DAMAGE_TTL_MS,
+        lastPlayer = nil,
+        lastAttemptPlayer = nil,
+        nextRetryTick = worldTickSerial,
+        targetHealth = routeTargetHealth,
+    }
+    pendingServerRouteCommands[key] = pending
+
+    local okSend, sendError = true, nil
+    if ownerPlayer then
+        pending.lastAttemptPlayer = ownerPlayer
+        okSend, sendError = pcall(sendServerCommand, ownerPlayer, "BHZ", "applyOwnedDamage", args)
+        pending.nextRetryTick = worldTickSerial + 30
+        if okSend then
+            pending.lastPlayer = ownerPlayer
+            serverRoutedDamage[key].player = ownerPlayer
+        end
+    end
+    if not okSend then
+        logAt(LOG_LEVELS.ERROR, "MP", string.format(
+            "SERVER_ROUTE_SEND_FAILED zombie=%s seq=%s error=%s action=retry",
+            tostring(zombieId), tostring(sequence), tostring(sendError)))
+    end
+
+    logAt(LOG_LEVELS.DEBUG, "MP", string.format(
+        "SERVER_ROUTE_%s hitId=%s zombie=%s seq=%s dmg=%.4f ownerPlayer=%s src=%s",
+        ownerPlayer and (okSend and "SEND" or "RETRY_QUEUE") or "QUEUE",
+        tostring(detail.hitId), tostring(zombieId), tostring(sequence), damage,
+        getPlayerLabel(ownerPlayer), tostring(source)))
+    return true
+end
+
+local function calculateStructureDamage(zombie, target, eventLabel)
+    if DAMAGE_MODE == 3 or not target then return nil, "disabled_or_missing_target" end
+
+    local objectMultiplier, hasObjectMultiplier = readObjectDamageMultiplier(target)
+    -- Explicitly restricted modes cannot be overridden by another mod's
+    -- multiplier. Keep the legacy opt-in behavior in the broader modes.
+    if DAMAGE_MODE == 6 and not hasObjectMultiplier then return nil, "filtered" end
+    if (DAMAGE_MODE == 4 or DAMAGE_MODE == 5 or not hasObjectMultiplier)
+       and BHZ.THUMP_FUNC and not BHZ.THUMP_FUNC(target) then
+        return nil, "filtered"
+    end
+
+    local canProgress, progressReason = Tuning.canStructureTakeThumpDamage(zombie, target)
+    if not canProgress then return nil, progressReason end
+
+    objectMultiplier = hasObjectMultiplier and objectMultiplier or 1.0
+    local materialType = getMaterialType(target)
     local materialMultiplier = MaterialDamageMultiplier[materialType] or 1.0
-    local thump_dmg = BHZ.THUMP_DMG * materialMultiplier
-    local blood_intensity = 1 * materialMultiplier
+    -- 42.20 emits one OnWorldSound for each counted ThumpFrame crossing. The
+    -- callback itself is therefore the event unit; applying a game-time
+    -- multiplier here would multiply vanilla's already-expanded event count.
+    local scaledBase = BHZ.THUMP_DMG * Tuning.toughnessScale
+    local damage = scaledBase * materialMultiplier * objectMultiplier
+    if damage <= 0 then return nil, "zero_damage" end
+    local targetX, targetY, targetZ = getTargetCoordinates(target)
 
-    if damage_multiplier then
-        thump_dmg = thump_dmg * damage_multiplier
-        blood_intensity = blood_intensity * damage_multiplier
-    end
-
-    if thump_dmg <= 0 then
-        logAt(LOG_LEVELS.TRACE, "Thump", string.format(
-            "SKIP_ZERO_DAMAGE side=%s zombie=%s hp=%.3f target=[%s] base=%.4f material=%s materialMult=%.3f objectMult=%s",
-            getSideLabel(), tostring(zombieId), zombie:getHealth(), targetLabel,
-            BHZ.THUMP_DMG, tostring(materialType), materialMultiplier, tostring(damage_multiplier or "none")))
-        return
-    end
-
-    local objectMultiplier = damage_multiplier or 1.0
-    local objectMultiplierLabel = tostring(damage_multiplier or "none")
-    local cooldownLabel = "none"
     local detail = {
-        formula = damage_multiplier and "base*materialMult*objectMult" or "base*materialMult",
-        base = BHZ.THUMP_DMG,
+        formula = hasObjectMultiplier
+            and "base*materialMult*objectMult"
+            or "base*materialMult",
+        base = scaledBase,
+        rawBase = BHZ.THUMP_DMG,
+        toughnessScale = Tuning.toughnessScale,
         material = materialType,
         materialMult = materialMultiplier,
         objectMult = objectMultiplier,
-        objectMultRaw = tostring(damage_multiplier),
-        cooldown = cooldownLabel,
-        effectiveCooldown = string.format("%.1f", effectiveCooldown),
-        timeScale = string.format("%.2f", timeScale),
-        target = targetLabel,
+        objectMultRaw = hasObjectMultiplier and tostring(objectMultiplier) or "nil",
+        cooldown = "none",
+        effectiveCooldown = "0.0",
+        timeScale = "1.00",
+        timeMultSource = "B42.20ThumpFramePerCallback",
+        eventCount = 1,
+        eventCountModel = "per_callback",
+        target = getTargetLabel(target),
+        targetType = getTargetTypeName(target),
+        targetX = targetX,
+        targetY = targetY,
+        targetZ = targetZ,
         vehicle = "nil",
         part = "nil",
         event = eventLabel,
     }
-
-    local currentHealth = zombie:getHealth()
-    local expectedHpAfter = getExpectedHpAfter(currentHealth, thump_dmg)
-    local readableFormula = formatFormula("base", BHZ.THUMP_DMG, materialType, materialMultiplier, damage_multiplier)
-    logAt(LOG_LEVELS.DEBUG, "Thump", string.format(
-        "CALC thump side=%s zombie=%s event=%s target=[%s] hp=%.3f hpAfter=%.3f ticksToKill=%s damage=%.4f perHit formula=(%s) base=%.4f material=%s materialMult=%.3f objectMult=%s cooldown=%s effectiveCooldown=%.1fms timeScale=%.2f %s",
-        getSideLabel(), tostring(zombieId), tostring(eventLabel), targetLabel, currentHealth, expectedHpAfter,
-        getTicksToKill(currentHealth, thump_dmg), thump_dmg, readableFormula,
-        BHZ.THUMP_DMG, tostring(materialType), materialMultiplier, objectMultiplierLabel,
-        cooldownLabel, effectiveCooldown, timeScale, getZombieOwnerLabel(zombie)))
-
-    dispatchZombieDamage(zombie, zombieId, thump_dmg, blood_intensity, materialType, "thump", detail)
-
-    if currentLogLevel >= LOG_LEVELS.DEBUG then
-        stats.thumpDamageCount = stats.thumpDamageCount + 1
-    end
+    return damage, materialMultiplier * objectMultiplier, materialType, detail
 end
 
-local function handleVehicleDamage(zombie)
-    -- Get the vehicle from zombie's target (AttackVehicleState targets a player inside a vehicle)
-    local target = zombie:getTarget()
-    if not target then return end
-    if not instanceof(target, "IsoGameCharacter") then return end
-    local vehicle = target:getVehicle()
-    if not vehicle then return end
-
-    -- Gate on a Lua-visible vanilla hit result. No state-plus-timer gameplay fallback.
-    local zombieId = zombie:getOnlineID()
-    if not zombieId or zombieId <= 0 then zombieId = tostring(zombie) end
-    local vehicleLabel = getVehicleLabel(vehicle)
-    if DAMAGE_MODE == 3 then
-        logAt(LOG_LEVELS.TRACE, "Vehicle", string.format(
-            "SKIP_DISABLED side=%s zombie=%s hp=%.3f vehicle=[%s]",
-            getSideLabel(), tostring(zombieId), zombie:getHealth(), vehicleLabel))
-        return
+local function calculateVehicleDamage(zombie, vehicle, target, eventLabel, knownAttack)
+    if not Tuning.vehicleDamageEnabled() or not vehicle then
+        return nil, "disabled_or_missing_vehicle"
     end
-
-    local effectiveCooldown, timeScale = 0, getGameTimeScale()
-
-    -- Calculate damage using vehicle material type
-    local baseDmg = BHZ.VEHICLE_DMG
-    local attackPart, attackWindow = getVehicleAttackTarget(vehicle, zombie, target)
-    local metric, metricStatus, metricPartLabel = getVehicleHitMetric(vehicleLabel, attackPart, attackWindow)
-    if not metric then
-        logAt(LOG_LEVELS.TRACE, "Vehicle", string.format(
-            "SKIP_NO_VEHICLE_HIT_SIGNAL side=%s zombie=%s hp=%.3f vehicle=[%s] part=%s status=%s",
-            getSideLabel(), tostring(zombieId), zombie:getHealth(), vehicleLabel,
-            tostring(metricPartLabel), tostring(metricStatus)))
-        return
+    local attackPart, attackWindow
+    if knownAttack then
+        attackPart = knownAttack.part
+        attackWindow = knownAttack.window
+    else
+        attackPart, attackWindow = getVehicleAttackTarget(vehicle, zombie, target)
     end
-    local shouldProcessHit, eventLabel = shouldProcessVehicleHit(zombieId, vehicleLabel, metric)
-    if not shouldProcessHit then return end
-
     local materialPart = attackWindow and nil or attackPart
-    local matType = getVehicleMaterialType(vehicle, materialPart)
-    local matMult = MaterialDamageMultiplier[matType] or 1.0
-    local finalDmg = baseDmg * matMult
-    local partLabel = metric.partLabel or getPartLabel(attackPart)
-    if finalDmg <= 0 then
-        logAt(LOG_LEVELS.TRACE, "Vehicle", string.format(
-            "SKIP_ZERO_DAMAGE side=%s zombie=%s hp=%.3f vehicle=[%s] part=%s base=%.4f material=%s materialMult=%.3f",
-            getSideLabel(), tostring(zombieId), zombie:getHealth(), vehicleLabel,
-            partLabel, baseDmg, tostring(matType), matMult))
-        return
-    end
-    local cooldownLabel = "none"
+    local materialType = getVehicleMaterialType(vehicle, materialPart)
+    local materialMultiplier = MaterialDamageMultiplier[materialType] or 1.0
+    local scaledBase = BHZ.VEHICLE_DMG * Tuning.toughnessScale
+    local damage = scaledBase * materialMultiplier
+    if damage <= 0 then return nil, "zero_damage" end
+    local vehicleX, vehicleY, vehicleZ
+    local okPosition, x, y, z = pcall(function()
+        return vehicle:getX(), vehicle:getY(), vehicle:getZ()
+    end)
+    if okPosition then vehicleX, vehicleY, vehicleZ = tonumber(x), tonumber(y), tonumber(z) end
+
     local detail = {
         formula = "vehicleBase*materialMult",
-        base = baseDmg,
-        material = matType,
-        materialMult = matMult,
+        base = scaledBase,
+        rawBase = BHZ.VEHICLE_DMG,
+        toughnessScale = Tuning.toughnessScale,
+        material = materialType,
+        materialMult = materialMultiplier,
         objectMult = 1.0,
         objectMultRaw = "nil",
-        cooldown = cooldownLabel,
-        effectiveCooldown = string.format("%.1f", effectiveCooldown),
-        timeScale = string.format("%.2f", timeScale),
+        cooldown = "none",
+        effectiveCooldown = "0.0",
+        timeScale = "1.00",
+        timeMultSource = "AttackVehicleState",
+        eventCount = 1,
+        eventCountModel = "vehicle_marker",
         target = "nil",
-        vehicle = vehicleLabel,
-        part = partLabel,
+        vehicle = getVehicleLabel(vehicle),
+        vehicleX = vehicleX,
+        vehicleY = vehicleY,
+        vehicleZ = vehicleZ,
+        part = getPartLabel(attackPart),
         event = eventLabel,
     }
+    return damage, materialMultiplier, materialType, detail
+end
 
+local function logDamageCalculation(kind, zombie, zombieId, damage, detail)
     local currentHealth = zombie:getHealth()
-    local expectedHpAfter = getExpectedHpAfter(currentHealth, finalDmg)
-    local readableFormula = formatFormula("vehicleBase", baseDmg, matType, matMult, nil)
-    logAt(LOG_LEVELS.DEBUG, "Vehicle", string.format(
-        "CALC vehicle side=%s zombie=%s event=%s vehicle=[%s] part=%s targetPlayer=%s hp=%.3f hpAfter=%.3f ticksToKill=%s damage=%.4f perHit formula=(%s) base=%.4f material=%s materialMult=%.3f cooldown=%s effectiveCooldown=%.1fms timeScale=%.2f %s",
-        getSideLabel(), tostring(zombieId), tostring(eventLabel), vehicleLabel, partLabel, getPlayerLabel(target),
-        currentHealth, expectedHpAfter, getTicksToKill(currentHealth, finalDmg),
-        finalDmg, readableFormula, baseDmg, tostring(matType), matMult, cooldownLabel,
-        effectiveCooldown, timeScale, getZombieOwnerLabel(zombie)))
+    local materialType = tostring(detail.material or "unknown")
+    local materialMultiplier = tonumber(detail.materialMult) or 1.0
+    local objectMultiplier = detail.objectMultRaw ~= "nil" and detail.objectMult or nil
+    local readableFormula = formatFormula(
+        kind == "vehicle" and "vehicleBase" or "base",
+        tonumber(detail.base) or damage, materialType, materialMultiplier,
+        objectMultiplier)
+    logAt(LOG_LEVELS.DEBUG, kind == "vehicle" and "Vehicle" or "Thump", string.format(
+        "CALC %s side=%s zombie=%s event=%s eventCount=%s eventCountModel=%s hp=%.3f hpAfter=%.3f ticksToKill=%s damage=%.4f formula=(%s) target=[%s] vehicle=[%s] part=%s timeMult=%s timeMultSource=%s %s",
+        kind, getSideLabel(), tostring(zombieId), tostring(detail.event),
+        tostring(detail.eventCount or 1), tostring(detail.eventCountModel or "per_callback"), currentHealth,
+        getExpectedHpAfter(currentHealth, damage), getTicksToKill(currentHealth, damage), damage,
+        readableFormula, tostring(detail.target), tostring(detail.vehicle), tostring(detail.part),
+        tostring(detail.timeScale), tostring(detail.timeMultSource), getZombieOwnerLabel(zombie)))
+end
 
-    dispatchZombieDamage(zombie, zombieId, finalDmg, matMult, matType, "vehicle", detail)
+local function getStructureAuthorityFamily(target)
+    -- In 42.20, IsoDoor queues the client hit for server processing without a
+    -- local sound. IsoThumpable queues the hit *and* emits a local sound, then
+    -- the authoritative server Thump emits a second sound. Lua cannot see the
+    -- WorldSound `remote` origin, so delegated IsoThumpables are server-routed
+    -- and require a matched server callback pair before BHZ applies once.
+    if instanceof(target, "IsoDoor") or instanceof(target, "IsoThumpable") then
+        return "server_routed"
+    end
+    return "client_direct"
+end
 
-    if currentLogLevel >= LOG_LEVELS.DEBUG then
-        stats.vehicleDamageCount = stats.vehicleDamageCount + 1
+local function isPairedDelegatedThumpable(target)
+    return target ~= nil and instanceof(target, "IsoThumpable")
+end
+
+local function shouldHandleStructureWorldSound(zombie, target)
+    local family = getStructureAuthorityFamily(target)
+    local client = isClient()
+    local server = isServer()
+    if not client and not server then return "local", "singleplayer", family end
+    if client and server then
+        if shouldProcessZombie(zombie) then
+            if family == "server_routed" and instanceof(target, "IsoThumpable")
+               and getZombieOwner(zombie) ~= nil then
+                return "pair_local", "listen_owned_thumpable_pair", family
+            end
+            return "local", "listen_authority", family
+        end
+        if family == "server_routed" then
+            return "route", "listen_remote_server_routed", family
+        end
+        return nil, "listen_remote_client_direct", family
+    end
+
+    if client then
+        if not shouldProcessZombie(zombie) then return nil, "skip_not_owner", family end
+        if family == "server_routed" then
+            return nil, "await_server", family
+        end
+        return "local", "owning_client_direct", family
+    end
+
+    local owner = getZombieOwner(zombie)
+    if owner == nil then return "local", "server_owned", family end
+    if family == "server_routed" then return "route", "delegated_server_routed", family end
+    return nil, "delegated_client_direct", family
+end
+
+
+local function nextStructureSignalId()
+    ensureDebugIdentity()
+    structureSignalSequence = structureSignalSequence + 1
+    return tostring(debugWorldId) .. ":structure:" .. tostring(structureSignalSequence)
+end
+
+local function getDelegatedThumpablePairKey(zombieId, soundX, soundY, soundZ)
+    return string.format("%s:thumpablePair:%s:%s:%s:%s", tostring(debugWorldId),
+        tostring(zombieId), tostring(soundX), tostring(soundY), tostring(soundZ))
+end
+
+local function getDelegatedThumpablePairAge(pending, now)
+    return worldTickSerial - (tonumber(pending.firstTick) or worldTickSerial),
+        now - (tonumber(pending.firstMs) or now)
+end
+
+local function logDelegatedThumpablePairExpired(pairKey, pending, ageTicks, ageMs)
+    logAt(LOG_LEVELS.WARN, "Authority", string.format(
+        "THUMPABLE_PAIR_EXPIRED schemaVersion=%s runtimeId=%s worldId=%s pairId=%s firstSignalId=%s correlationKey=%s structureCorrelationKey=%s targetToken=%s ageTicks=%s ageMs=%s action=skip_damage",
+        tostring(LOG_SCHEMA_VERSION), tostring(debugRuntimeId), tostring(debugWorldId),
+        tostring(pending.pairId), tostring(pending.firstSignalId), tostring(pairKey),
+        tostring(pending.structureCorrelationKey), tostring(pending.targetToken),
+        tostring(ageTicks), tostring(ageMs)))
+end
+
+local function pruneDelegatedThumpablePairBucket(pairKey, bucket, now)
+    for i = #bucket, 1, -1 do
+        local pending = bucket[i]
+        local ageTicks, ageMs = getDelegatedThumpablePairAge(pending, now)
+        if ageTicks > DELEGATED_THUMPABLE_PAIR_WINDOW_TICKS
+           or ageMs > DELEGATED_THUMPABLE_PAIR_WINDOW_MS then
+            table.remove(bucket, i)
+            logDelegatedThumpablePairExpired(pairKey, pending, ageTicks, ageMs)
+        end
+    end
+    if #bucket == 0 then pendingDelegatedThumpablePairs[pairKey] = nil end
+end
+
+local function takeDelegatedThumpablePair(zombieId, soundX, soundY, soundZ,
+        currentTarget, secondSignalId)
+    local pairKey = getDelegatedThumpablePairKey(zombieId, soundX, soundY, soundZ)
+    local bucket = pendingDelegatedThumpablePairs[pairKey]
+    if not bucket then return nil, pairKey, "none" end
+
+    local now = getNowMs()
+    pruneDelegatedThumpablePairBucket(pairKey, bucket, now)
+    bucket = pendingDelegatedThumpablePairs[pairKey]
+    if not bucket then return nil, pairKey, "none" end
+
+    local matchIndex
+    if currentTarget then
+        for i = 1, #bucket do
+            if bucket[i].target == currentTarget then
+                matchIndex = i
+                break
+            end
+        end
+        if not matchIndex then return nil, pairKey, "different_target" end
+    elseif #bucket == 1 then
+        matchIndex = 1
+    else
+        local tokens = {}
+        for i = 1, #bucket do tokens[#tokens + 1] = tostring(bucket[i].targetToken) end
+        logAt(LOG_LEVELS.WARN, "Authority", string.format(
+            "THUMPABLE_PAIR_AMBIGUOUS schemaVersion=%s runtimeId=%s worldId=%s secondSignalId=%s correlationKey=%s pendingCount=%s targetTokens=[%s] reason=missing_second_target action=skip_damage",
+            tostring(LOG_SCHEMA_VERSION), tostring(debugRuntimeId), tostring(debugWorldId),
+            tostring(secondSignalId), tostring(pairKey), tostring(#bucket),
+            table.concat(tokens, ",")))
+        return nil, pairKey, "ambiguous"
+    end
+
+    local pending = table.remove(bucket, matchIndex)
+    if #bucket == 0 then pendingDelegatedThumpablePairs[pairKey] = nil end
+    local ageTicks, ageMs = getDelegatedThumpablePairAge(pending, now)
+    logAt(LOG_LEVELS.DEBUG, "Authority", string.format(
+        "THUMPABLE_PAIR_MATCH schemaVersion=%s runtimeId=%s worldId=%s hitId=%s pairId=%s firstSignalId=%s secondSignalId=%s correlationKey=%s structureCorrelationKey=%s targetToken=%s firstTick=%s secondTick=%s ageTicks=%s ageMs=%s action=accept_pair",
+        tostring(LOG_SCHEMA_VERSION), tostring(debugRuntimeId), tostring(debugWorldId),
+        tostring(pending.pairId), tostring(pending.pairId), tostring(pending.firstSignalId),
+        tostring(secondSignalId), tostring(pairKey), tostring(pending.structureCorrelationKey),
+        tostring(pending.targetToken), tostring(pending.firstTick), tostring(worldTickSerial),
+        tostring(ageTicks), tostring(ageMs)))
+    return pending, pairKey, "matched"
+end
+
+local function queueDelegatedThumpablePair(zombieId, target, resolution, soundX, soundY, soundZ, signalId)
+    local pairKey = getDelegatedThumpablePairKey(zombieId, soundX, soundY, soundZ)
+    local bucket = pendingDelegatedThumpablePairs[pairKey]
+    if not bucket then
+        bucket = {}
+        pendingDelegatedThumpablePairs[pairKey] = bucket
+    end
+    local pending = {
+        pairId = signalId,
+        firstSignalId = signalId,
+        firstTick = worldTickSerial,
+        firstMs = getNowMs(),
+        target = target,
+        resolution = resolution,
+        structureCorrelationKey = getStructureCorrelationKey(zombieId, target),
+        targetToken = tostring(signalId) .. ":target",
+    }
+    bucket[#bucket + 1] = pending
+    return pairKey, pending.targetToken
+end
+
+-- Direct client structure hits emit their BHZ RPC from WorldSound.init before
+-- vanilla sends the corresponding WorldSoundPacket. A destroyed barricade may
+-- expose an underlying door by the time that packet reaches the server, so a
+-- validated direct RPC reserves exactly one matching mirrored sound. Keys use
+-- exact integer sound-square coordinates; malformed/fractional RPC coordinates
+-- never create a suppression entry.
+function clientDirectMirror.getKey(zombieId, soundX, soundY, soundZ)
+    zombieId = tonumber(zombieId)
+    soundX, soundY, soundZ = tonumber(soundX), tonumber(soundY), tonumber(soundZ)
+    if not zombieId or zombieId <= 0 or zombieId ~= math.floor(zombieId)
+       or not soundX or soundX ~= math.floor(soundX)
+       or not soundY or soundY ~= math.floor(soundY)
+       or not soundZ or soundZ ~= math.floor(soundZ) then
+        return nil
+    end
+    return string.format("%s:clientDirectMirror:%s:%s:%s:%s",
+        tostring(debugWorldId), tostring(math.floor(zombieId)),
+        tostring(math.floor(soundX)), tostring(math.floor(soundY)),
+        tostring(math.floor(soundZ)))
+end
+
+function clientDirectMirror.getAge(entry, now)
+    return worldTickSerial - (tonumber(entry.acceptedTick) or worldTickSerial),
+        now - (tonumber(entry.acceptedMs) or now)
+end
+
+function clientDirectMirror.logExpired(entry, ageTicks, ageMs, reason)
+    logAt(LOG_LEVELS.WARN, "Authority", string.format(
+        "CLIENT_DIRECT_MIRROR_EXPIRED schemaVersion=%s runtimeId=%s worldId=%s hitId=%s clientHitSeq=%s rpcSignalId=%s key=%s zombie=%s sound=%s,%s,%s targetType=%s acceptedTick=%s currentTick=%s ageTicks=%s ageMs=%s reason=%s action=allow_world_sound",
+        tostring(LOG_SCHEMA_VERSION), tostring(debugRuntimeId), tostring(debugWorldId),
+        tostring(entry.hitId), tostring(entry.clientHitSeq), tostring(entry.signalId),
+        tostring(entry.key), tostring(entry.zombieId), tostring(entry.soundX),
+        tostring(entry.soundY), tostring(entry.soundZ), tostring(entry.targetType),
+        tostring(entry.acceptedTick), tostring(worldTickSerial), tostring(ageTicks),
+        tostring(ageMs), tostring(reason)))
+end
+
+function clientDirectMirror.cleanup(now)
+    now = now or getNowMs()
+    for i = #clientDirectMirror.entries, 1, -1 do
+        local entry = clientDirectMirror.entries[i]
+        local ageTicks, ageMs = clientDirectMirror.getAge(entry, now)
+        if ageTicks > clientDirectMirror.windowTicks
+           or ageMs > clientDirectMirror.windowMs then
+            table.remove(clientDirectMirror.entries, i)
+            clientDirectMirror.logExpired(entry, ageTicks, ageMs, "timeout")
+        end
     end
 end
 
-local function onZombieUpdate(zombie)
-    if not zombie:isAlive() then return end
-    if zombie:getHealth() <= 0 then return end
-    if not shouldProcessZombie(zombie) then return end
 
+function clientDirectMirror.queue(zombieId, detail)
+    detail = detail or {}
+    local key = clientDirectMirror.getKey(zombieId,
+        detail.targetX, detail.targetY, detail.targetZ)
+    if not key then return false end
+
+    local now = getNowMs()
+    clientDirectMirror.cleanup(now)
+    while #clientDirectMirror.entries >= clientDirectMirror.maxEntries do
+        local expired = table.remove(clientDirectMirror.entries, 1)
+        local ageTicks, ageMs = clientDirectMirror.getAge(expired, now)
+        clientDirectMirror.logExpired(expired, ageTicks, ageMs, "capacity")
+    end
+
+    local entry = {
+        key = key,
+        zombieId = zombieId,
+        soundX = math.floor(tonumber(detail.targetX)),
+        soundY = math.floor(tonumber(detail.targetY)),
+        soundZ = math.floor(tonumber(detail.targetZ)),
+        hitId = detail.hitId,
+        clientHitSeq = detail.clientHitSeq,
+        signalId = detail.signalId,
+        targetType = detail.targetType,
+        acceptedTick = worldTickSerial,
+        acceptedMs = now,
+    }
+    clientDirectMirror.entries[#clientDirectMirror.entries + 1] = entry
+    logAt(LOG_LEVELS.DEBUG, "Authority", string.format(
+        "CLIENT_DIRECT_MIRROR_EXPECTED schemaVersion=%s runtimeId=%s worldId=%s hitId=%s clientHitSeq=%s rpcSignalId=%s key=%s zombie=%s sound=%s,%s,%s targetType=%s acceptedTick=%s action=await_world_sound",
+        tostring(LOG_SCHEMA_VERSION), tostring(debugRuntimeId), tostring(debugWorldId),
+        tostring(entry.hitId), tostring(entry.clientHitSeq), tostring(entry.signalId),
+        tostring(entry.key), tostring(entry.zombieId), tostring(entry.soundX),
+        tostring(entry.soundY), tostring(entry.soundZ), tostring(entry.targetType),
+        tostring(entry.acceptedTick)))
+    return true
+end
+
+function clientDirectMirror.take(zombieId, soundX, soundY, soundZ, mirrorSignalId)
+    if not isServer() then return nil end
+    local key = clientDirectMirror.getKey(zombieId, soundX, soundY, soundZ)
+    if not key then return nil end
+    local now = getNowMs()
+    clientDirectMirror.cleanup(now)
+    for i = 1, #clientDirectMirror.entries do
+        local entry = clientDirectMirror.entries[i]
+        if entry.key == key then
+            table.remove(clientDirectMirror.entries, i)
+            local ageTicks, ageMs = clientDirectMirror.getAge(entry, now)
+            logAt(LOG_LEVELS.DEBUG, "Authority", string.format(
+                "CLIENT_DIRECT_MIRROR_SUPPRESSED schemaVersion=%s runtimeId=%s worldId=%s hitId=%s clientHitSeq=%s rpcSignalId=%s mirrorSignalId=%s key=%s zombie=%s sound=%s,%s,%s targetType=%s acceptedTick=%s currentTick=%s ageTicks=%s ageMs=%s action=skip_world_sound",
+                tostring(LOG_SCHEMA_VERSION), tostring(debugRuntimeId), tostring(debugWorldId),
+                tostring(entry.hitId), tostring(entry.clientHitSeq), tostring(entry.signalId),
+                tostring(mirrorSignalId), tostring(entry.key), tostring(entry.zombieId),
+                tostring(entry.soundX), tostring(entry.soundY), tostring(entry.soundZ),
+                tostring(entry.targetType), tostring(entry.acceptedTick),
+                tostring(worldTickSerial), tostring(ageTicks), tostring(ageMs)))
+            return entry
+        end
+    end
+    return nil
+end
+
+local function getStructureSignalOrigin(zombie)
+    if isClient() and isServer() then return "listen_world_sound_unclassified" end
+    if isServer() and getZombieOwner(zombie) ~= nil then return "server_observed_world_sound" end
+    if isClient() and not isServer() then return "client_world_sound" end
+    return "local_world_sound"
+end
+
+local function logStructureSignal(level, signalId, zombie, zombieId, stateName,
+    soundX, soundY, soundZ, target, resolution, family, decision, reason)
+    local origin = getStructureSignalOrigin(zombie)
+    local eventName = origin == "server_observed_world_sound" and "WorldSoundServerObserved"
+        or (stateName == "ThumpState" and "WorldSoundThumpState" or "WorldSoundObserved")
+    local ownerPresent = getZombieOwner(zombie) ~= nil and "true" or "false"
+    local targetHealth = getTargetHealthObserved(target)
+    local correlationKey = getStructureCorrelationKey(zombieId, target)
+    logAt(level, "Authority", string.format(
+        "STRUCTURE_SIGNAL schemaVersion=%s runtimeId=%s signalId=%s callbackTs=%s worldId=%s worldTick=%s side=%s origin=%s event=%s zombie=%s state=%s sound=%s,%s,%s family=%s decision=%s reason=%s resolution=%s correlationKey=%s sourceLocal=%s sourceRemote=unavailable ownerPresent=%s targetHealthObserved=%s target=[%s] %s",
+        tostring(LOG_SCHEMA_VERSION), tostring(debugRuntimeId), tostring(signalId), getDebugTimestamp(),
+        tostring(debugWorldId), tostring(worldTickSerial), getSideLabel(), origin, eventName,
+        tostring(zombieId), tostring(stateName), tostring(soundX), tostring(soundY),
+        tostring(soundZ), tostring(family or "unknown"), tostring(decision),
+        tostring(reason), tostring(resolution or "unknown"), correlationKey,
+        getZombieLocalFlag(zombie), ownerPresent, tostring(targetHealth), getTargetLabel(target),
+        getZombieOwnerLabel(zombie)))
+end
+
+local function handleStructureWorldSound(zombie, soundX, soundY, soundZ)
+    local signalId = nextStructureSignalId()
+    local zombieId = getZombieId(zombie)
     local stateName = zombie:getCurrentStateName()
-    if not stateName then return end
+    -- Consume a validated client-direct mirror before inspecting life/state or
+    -- resolving the structure. The direct hit may have killed the zombie or
+    -- destroyed a barricade and exposed a server-routed object in this square.
+    if clientDirectMirror.take(zombieId, soundX, soundY, soundZ, signalId) then
+        return
+    end
+    if not zombie:isAlive() or zombie:getHealth() <= 0 then
+        logStructureSignal(LOG_LEVELS.TRACE, signalId, zombie, zombieId, stateName,
+            soundX, soundY, soundZ, nil, "none", "unknown", "skip_dead", "dead")
+        return
+    end
+    -- Resolve the current target before consuming a pending pair. A live second
+    -- callback may only match the same object reference; a different structure
+    -- on the same square starts its own pair. If vanilla destroyed the first
+    -- target, a nil second target may use the stored target only when exactly
+    -- one pending entry exists for this zombie/sound square.
+    local target, resolution = resolveThumpTarget(zombie, soundX, soundY, soundZ)
+    local pairedEntry, pairKey, pairStatus
+    if isServer() then
+        pairedEntry, pairKey, pairStatus = takeDelegatedThumpablePair(
+            zombieId, soundX, soundY, soundZ, target, signalId)
+    end
+    if pairedEntry then
+        target = pairedEntry.target
+        resolution = target and "paired_first_target" or pairedEntry.resolution
+    elseif pairStatus == "ambiguous" and not target then
+        logStructureSignal(LOG_LEVELS.WARN, signalId, zombie, zombieId, stateName,
+            soundX, soundY, soundZ, nil, resolution, "server_routed",
+            "skip_ambiguous_pair", "delegated_thumpable_pair_ambiguous")
+        return
+    end
+    if not target or instanceof(target, "BaseVehicle") then
+        logStructureSignal(LOG_LEVELS.TRACE, signalId, zombie, zombieId, stateName,
+            soundX, soundY, soundZ, target, resolution, "unknown", "skip_missing_target",
+            target and "vehicle_target" or "missing_target")
+        return
+    end
+    local serverPacketHit = isServer() and getZombieOwner(zombie) ~= nil
+    if stateName ~= "ThumpState" and not serverPacketHit and not pairedEntry then
+        logStructureSignal(LOG_LEVELS.TRACE, signalId, zombie, zombieId, stateName,
+            soundX, soundY, soundZ, target, resolution, getStructureAuthorityFamily(target),
+            "skip_wrong_state", "not_thump_state")
+        return
+    end
 
-    -- Periodic cooldown cleanup (~every 5000 zombie updates)
-    cleanupCounter = cleanupCounter + 1
-    if cleanupCounter >= 5000 then
-        cleanupCounter = 0
-        local now = getTimestampMs()
-        for id, ts in pairs(zombieDamageCooldowns) do
-            if (now - ts) > 10000 then
-                zombieDamageCooldowns[id] = nil
+    local handling, handlingReason, authorityFamily = shouldHandleStructureWorldSound(zombie, target)
+    if not handling then
+        local decision = (handlingReason == "delegated_client_direct"
+                or handlingReason == "listen_remote_client_direct") and "skip_client_mirror"
+            or (handlingReason == "await_server" and "await_server" or "skip_not_owner")
+        logStructureSignal(LOG_LEVELS.DEBUG, signalId, zombie, zombieId, stateName,
+            soundX, soundY, soundZ, target, resolution, authorityFamily, decision,
+            handlingReason)
+        return
+    end
+    if (handling == "route" or handling == "pair_local")
+       and isPairedDelegatedThumpable(target) and not pairedEntry then
+        local targetToken
+        pairKey, targetToken = queueDelegatedThumpablePair(
+            zombieId, target, resolution, soundX, soundY, soundZ, signalId)
+        logStructureSignal(LOG_LEVELS.DEBUG, signalId, zombie, zombieId, stateName,
+            soundX, soundY, soundZ, target, resolution, authorityFamily,
+            "await_pair", "delegated_thumpable_pair_first")
+        logAt(LOG_LEVELS.DEBUG, "Authority", string.format(
+            "THUMPABLE_PAIR_WAIT schemaVersion=%s runtimeId=%s worldId=%s pairId=%s firstSignalId=%s correlationKey=%s structureCorrelationKey=%s targetToken=%s firstTick=%s action=await_pair",
+            tostring(LOG_SCHEMA_VERSION), tostring(debugRuntimeId), tostring(debugWorldId),
+            tostring(signalId), tostring(signalId), tostring(pairKey),
+            getStructureCorrelationKey(zombieId, target), tostring(targetToken),
+            tostring(worldTickSerial)))
+        return
+    end
+    if pairedEntry then handlingReason = "delegated_thumpable_pair_complete" end
+    local eventLabel = stateName == "ThumpState"
+        and "WorldSoundThumpState" or "WorldSoundServerObserved"
+    local damage, bloodIntensity, materialType, detailOrReason =
+        calculateStructureDamage(zombie, target, eventLabel)
+    if not damage then
+        logStructureSignal(LOG_LEVELS.TRACE, signalId, zombie, zombieId, stateName,
+            soundX, soundY, soundZ, target, resolution, authorityFamily,
+            "skip_filtered", detailOrReason)
+        return
+    end
+
+    local detail = detailOrReason
+    detail.signalId = signalId
+    detail.hitId = pairedEntry and pairedEntry.pairId or signalId
+    detail.authorityFamily = authorityFamily
+    detail.authorityDecision = handling == "route" and "route_owner" or "apply_local"
+    detail.resolution = resolution
+    detail.correlationKey = getStructureCorrelationKey(zombieId, target)
+    detail.callbackTs = getDebugTimestamp()
+    detail.sourceLocal = getZombieLocalFlag(zombie)
+    detail.sourceRemote = "unavailable"
+    detail.ownerPresent = getZombieOwner(zombie) ~= nil and "true" or "false"
+    detail.targetHealthObserved = getTargetHealthObserved(target)
+    logStructureSignal(LOG_LEVELS.DEBUG, signalId, zombie, zombieId, stateName,
+        soundX, soundY, soundZ, target, resolution, authorityFamily,
+        detail.authorityDecision, handlingReason)
+    logDamageCalculation("thump", zombie, zombieId, damage, detail)
+    if handling == "route" then
+        if authorityFamily ~= "server_routed" then
+            logAt(LOG_LEVELS.WARN, "Authority", string.format(
+                "AUTHORITY_INVARIANT signalId=%s family=%s decision=route_owner action=blocked",
+                tostring(signalId), tostring(authorityFamily)))
+            return
+        end
+        routeDamageToOwningClient(zombie, zombieId, damage, bloodIntensity, materialType, "thump", detail)
+    else
+        dispatchZombieDamage(zombie, zombieId, damage, bloodIntensity, materialType, "thump", detail)
+    end
+end
+
+local function getVehicleTarget(zombie)
+    local target = zombie:getTarget()
+    if not target or not instanceof(target, "IsoGameCharacter") then return nil, nil end
+    local vehicle = target:getVehicle()
+    return target, vehicle
+end
+
+local function getVehicleKey(vehicle)
+    return tostring(vehicle)
+end
+
+local function readVehicleMetricValue(metric)
+    if not metric or not metric.object then return nil end
+    if metric.kind == "window" then
+        local ok, value = pcall(metric.object.getHealth, metric.object)
+        return ok and tonumber(value) or nil
+    end
+    local ok, value = pcall(metric.object.getCondition, metric.object)
+    return ok and tonumber(value) or nil
+end
+
+local function getVehicleHitMetric(vehicle, part, window)
+    local vehicleKey = getVehicleKey(vehicle)
+    local partLabel = getPartLabel(part)
+    local metric
+    if window then
+        metric = {
+            key = vehicleKey .. ":window:" .. partLabel,
+            kind = "window",
+            object = window,
+            part = part,
+            window = window,
+            partLabel = partLabel,
+        }
+    elseif part then
+        metric = {
+            key = vehicleKey .. ":part:" .. partLabel,
+            kind = "part",
+            object = part,
+            part = part,
+            window = nil,
+            partLabel = partLabel,
+        }
+    else
+        return nil
+    end
+    metric.value = readVehicleMetricValue(metric)
+    return metric.value and metric or nil
+end
+
+local function readVehicleHitMarker(zombie)
+    if not zombie or not zombie.getBumpFallType then
+        return false, nil, "missing_getBumpFallType"
+    end
+    local ok, value = pcall(zombie.getBumpFallType, zombie)
+    if not ok then return false, nil, "getBumpFallType_error:" .. tostring(value) end
+    return value == VEHICLE_HIT_MARKER, value, "ok"
+end
+
+local function restoreVehicleHitMarker(zombie, value)
+    if not zombie or not zombie.setBumpFallType then return false end
+    local ok, restoreError = pcall(zombie.setBumpFallType, zombie, value)
+    if not ok then
+        logAt(LOG_LEVELS.ERROR, "Vehicle", string.format(
+            "VEHICLE_MARKER_RESTORE_FAILED zombie=%s value=%s error=%s",
+            tostring(getZombieId(zombie)), tostring(value), tostring(restoreError)))
+    end
+    return ok
+end
+
+local function nextVehicleHitId()
+    ensureDebugIdentity()
+    vehicleHitSequence = vehicleHitSequence + 1
+    return tostring(debugWorldId) .. ":vehicle:" .. tostring(vehicleHitSequence)
+end
+
+local function formatVehicleMetric(value)
+    value = tonumber(value)
+    return value and string.format("%.3f", value) or "n/a"
+end
+
+local function logVehicleMarkerRejected(candidate, markerSerial, soundSerial, reason)
+    logAt(LOG_LEVELS.WARN, "Vehicle", string.format(
+        "VEHICLE_MARKER_REJECTED schemaVersion=%s runtimeId=%s worldId=%s hitId=%s signalId=%s side=%s zombie=%s vehicle=[%s] markerTick=%s soundTick=%s reason=%s action=skip_damage",
+        tostring(LOG_SCHEMA_VERSION), tostring(debugRuntimeId),
+        tostring(candidate and candidate.worldId or debugWorldId),
+        tostring(candidate and candidate.hitId), tostring(candidate and candidate.signalId),
+        getSideLabel(), tostring(candidate and candidate.zombieId),
+        getVehicleLabel(candidate and candidate.vehicle), tostring(markerSerial),
+        tostring(soundSerial), tostring(reason)))
+end
+
+local function applyVehicleDamageForCandidate(candidate, eventLabel, observedHit,
+        markerSerial, soundSerial)
+    local zombie = candidate.zombie
+    if not candidate.hitId then
+        warnHitSignalUnavailable("vehicleMarker", "marker_identity_missing")
+        return false
+    end
+    if not zombie or not zombie:isAlive() or zombie:getHealth() <= 0 then
+        logVehicleMarkerRejected(candidate, markerSerial, soundSerial, "zombie_unavailable")
+        return false
+    end
+    local zombieId = getZombieId(zombie)
+    local eventKey = tostring(zombieId)
+    if vehicleDamageTickByZombie[eventKey] == worldTickSerial then
+        logVehicleMarkerRejected(candidate, markerSerial, soundSerial,
+            "already_applied_this_tick")
+        return false
+    end
+
+    local damage, bloodIntensity, materialType, detailOrReason =
+        calculateVehicleDamage(zombie, candidate.vehicle, candidate.target, eventLabel, candidate)
+    if not damage then
+        logVehicleMarkerRejected(candidate, markerSerial, soundSerial,
+            "damage_unavailable:" .. tostring(detailOrReason))
+        return false
+    end
+    vehicleDamageTickByZombie[eventKey] = worldTickSerial
+    local detail = detailOrReason
+    detail.hitId = candidate.hitId
+    detail.signalId = candidate.signalId or candidate.hitId
+    detail.worldId = candidate.worldId or debugWorldId
+    detail.worldTick = worldTickSerial
+    if observedHit then
+        detail.part = observedHit.partLabel or detail.part
+        detail.metricKind = observedHit.metricKind
+        detail.metricDelta = observedHit.delta
+        detail.attribution = observedHit.observation
+    end
+    local lag = tonumber(soundSerial) - tonumber(markerSerial)
+    logAt(LOG_LEVELS.DEBUG, "Vehicle", string.format(
+        "VEHICLE_MARKER_HIT schemaVersion=%s runtimeId=%s worldId=%s hitId=%s signalId=%s side=%s zombie=%s signal=AnimSetMarker+WorldSound vehicle=[%s] part=%s metric=%s value=%s->%s delta=%s marker=BumpFallType:%s markerTick=%s soundTick=%s lagTicks=%s action=apply",
+        tostring(LOG_SCHEMA_VERSION), tostring(debugRuntimeId), tostring(detail.worldId),
+        tostring(detail.hitId), tostring(detail.signalId), getSideLabel(), tostring(zombieId),
+        getVehicleLabel(candidate.vehicle), tostring(observedHit and observedHit.partLabel),
+        tostring(observedHit and observedHit.metricKind),
+        formatVehicleMetric(observedHit and observedHit.previous),
+        formatVehicleMetric(observedHit and observedHit.current),
+        formatVehicleMetric(observedHit and observedHit.delta), VEHICLE_HIT_MARKER,
+        tostring(markerSerial), tostring(soundSerial), tostring(lag)))
+    logDamageCalculation("vehicle", zombie, zombieId, damage, detail)
+    dispatchZombieDamage(zombie, zombieId, damage, bloodIntensity, materialType, "vehicle", detail)
+    return true
+end
+
+local function makeVehicleCandidate(zombie, previousBumpFallType)
+    local target, targetVehicle = getVehicleTarget(zombie)
+    if not targetVehicle then return nil end
+    local part, window = getVehicleAttackTarget(targetVehicle, zombie, target)
+    local metric
+    if part or window then
+        metric = getVehicleHitMetric(targetVehicle, part, window)
+    end
+    return {
+        zombie = zombie,
+        zombieId = getZombieId(zombie),
+        target = target,
+        vehicle = targetVehicle,
+        part = part,
+        window = window,
+        metric = metric,
+        previousBumpFallType = previousBumpFallType,
+        lastSeenSerial = worldTickSerial,
+    }
+end
+
+local function observeVehicleMetric(candidate)
+    local metric = candidate and candidate.metric or nil
+    local observation = {
+        delta = nil,
+        metricKind = metric and metric.kind or "none",
+        partLabel = metric and metric.partLabel or getPartLabel(candidate and candidate.part or nil),
+        observation = "AnimSetMarker+WorldSound",
+        previous = metric and tonumber(metric.value) or nil,
+        current = metric and tonumber(readVehicleMetricValue(metric)) or nil,
+    }
+    if observation.previous and observation.current then
+        observation.delta = math.max(observation.previous - observation.current, 0)
+    end
+    return observation
+end
+
+local function applyConfirmedVehicleMarker(candidate, markerSerial, soundSerial)
+    if not candidate or not candidate.vehicle then return false end
+    local observedHit = observeVehicleMetric(candidate)
+    return applyVehicleDamageForCandidate(
+        candidate, "VehicleAnimSetMarker+WorldSound", observedHit, markerSerial, soundSerial)
+end
+
+local function vehicleSignalsMatch(markerSerial, soundSerial)
+    markerSerial = tonumber(markerSerial)
+    soundSerial = tonumber(soundSerial)
+    return markerSerial ~= nil and soundSerial ~= nil
+        and math.abs(soundSerial - markerSerial) <= VEHICLE_SOUND_WINDOW_TICKS
+end
+
+local function queueVehicleMarkerHit(zombie, candidate)
+    local hitId = nextVehicleHitId()
+    if not candidate or not candidate.vehicle then
+        logAt(LOG_LEVELS.WARN, "HitSignal", string.format(
+            "HIT_SIGNAL_UNAVAILABLE schemaVersion=%s runtimeId=%s worldId=%s hitId=%s signalId=%s src=vehicleMarker zombie=%s status=missing_vehicle_candidate tick=%s action=skip_damage",
+            tostring(LOG_SCHEMA_VERSION), tostring(debugRuntimeId), tostring(debugWorldId),
+            tostring(hitId), tostring(hitId), tostring(getZombieId(zombie)),
+            tostring(worldTickSerial)))
+        return false
+    end
+
+    candidate.hitId = hitId
+    candidate.signalId = hitId
+    candidate.worldId = debugWorldId
+    local markerSerial = worldTickSerial
+    local soundSerial = vehicleWorldSoundSerials[candidate.vehicle]
+    if vehicleSignalsMatch(markerSerial, soundSerial) then
+        return applyConfirmedVehicleMarker(candidate, markerSerial, soundSerial)
+    end
+
+    local bucket = pendingVehicleMarkersByVehicle[candidate.vehicle]
+    if not bucket then
+        bucket = {}
+        pendingVehicleMarkersByVehicle[candidate.vehicle] = bucket
+    end
+    local superseded = bucket[zombie]
+    if superseded then
+        logAt(LOG_LEVELS.WARN, "Vehicle", string.format(
+            "VEHICLE_MARKER_SUPERSEDED schemaVersion=%s runtimeId=%s worldId=%s hitId=%s signalId=%s replacementHitId=%s side=%s zombie=%s vehicle=[%s] markerTick=%s replacementMarkerTick=%s reason=new_marker_same_zombie action=skip_damage",
+            tostring(LOG_SCHEMA_VERSION), tostring(debugRuntimeId),
+            tostring(superseded.worldId or debugWorldId), tostring(superseded.hitId),
+            tostring(superseded.signalId), tostring(hitId), getSideLabel(),
+            tostring(candidate.zombieId), getVehicleLabel(candidate.vehicle),
+            tostring(superseded.markerSerial), tostring(markerSerial)))
+    end
+    bucket[zombie] = {
+        candidate = candidate,
+        markerSerial = markerSerial,
+        hitId = hitId,
+        signalId = hitId,
+        worldId = debugWorldId,
+    }
+    logAt(LOG_LEVELS.DEBUG, "Vehicle", string.format(
+        "VEHICLE_MARKER_QUEUED schemaVersion=%s runtimeId=%s worldId=%s hitId=%s signalId=%s side=%s zombie=%s vehicle=[%s] part=%s markerTick=%s lastSoundTick=%s action=await_world_sound",
+        tostring(LOG_SCHEMA_VERSION), tostring(debugRuntimeId), tostring(debugWorldId),
+        tostring(hitId), tostring(hitId), getSideLabel(), tostring(candidate.zombieId),
+        getVehicleLabel(candidate.vehicle), getPartLabel(candidate.part),
+        tostring(markerSerial), tostring(soundSerial)))
+    return true
+end
+
+-- The B42.20 attack-vehicle AnimSet marks the exact zombie's ThumpFrame. The
+-- BaseVehicle world sound independently confirms that vanilla processed one or
+-- more vehicle thumps in the same simulation tick. One batched sound may confirm
+-- several individually marked zombies, but never an unmarked nearby attacker.
+local function onZombieUpdate(zombie)
+    if not zombie or not zombie:isAlive() or zombie:getHealth() <= 0 then return end
+
+    -- IsoZombie.toString() includes mutable StateFlags in B42.20. Use the
+    -- Java object itself so a state-flag change cannot detach the hit marker
+    -- from the attack candidate captured for this exact zombie.
+    local candidateKey = zombie
+    local previousCandidate = vehicleAttackByZombie[candidateKey]
+    local stateName = zombie:getCurrentStateName()
+    if stateName ~= "AttackVehicleState" and not previousCandidate then return end
+
+    if not shouldProcessZombie(zombie) then
+        -- Remote animation nodes can still write the marker. Never retain it
+        -- until a later ownership transfer, where it could look authoritative.
+        local remoteMarked = readVehicleHitMarker(zombie)
+        if remoteMarked then restoreVehicleHitMarker(zombie, nil) end
+        vehicleAttackByZombie[candidateKey] = nil
+        return
+    end
+
+    local marked, markerValue, markerStatus = readVehicleHitMarker(zombie)
+    local restoredMarkerValue = markerValue
+    if marked then
+        restoredMarkerValue = previousCandidate and previousCandidate.previousBumpFallType or nil
+        restoreVehicleHitMarker(zombie, restoredMarkerValue)
+        if Tuning.vehicleDamageEnabled() then
+            local markerCandidate = previousCandidate
+            if not markerCandidate and stateName == "AttackVehicleState" then
+                markerCandidate = makeVehicleCandidate(zombie, restoredMarkerValue)
+            end
+            queueVehicleMarkerHit(zombie, markerCandidate)
+        else
+            logAt(LOG_LEVELS.DEBUG, "Vehicle", string.format(
+                "SKIP_VEHICLE_MARKER zombie=%s reason=damage_mode_disabled",
+                tostring(getZombieId(zombie))))
+        end
+    elseif markerStatus ~= "ok" then
+        warnHitSignalUnavailable("vehicleMarker", markerStatus)
+    end
+
+    if not Tuning.vehicleDamageEnabled() or stateName ~= "AttackVehicleState" then
+        vehicleAttackByZombie[candidateKey] = nil
+        return
+    end
+    if not zombie:isAlive() or zombie:getHealth() <= 0 then
+        vehicleAttackByZombie[candidateKey] = nil
+        return
+    end
+
+    local candidate = makeVehicleCandidate(zombie, restoredMarkerValue)
+    if not candidate then
+        vehicleAttackByZombie[candidateKey] = nil
+        logAt(LOG_LEVELS.TRACE, "Vehicle", string.format(
+            "SKIP_VEHICLE_CANDIDATE zombie=%s reason=missing_target_vehicle",
+            tostring(getZombieId(zombie))))
+        return
+    end
+    vehicleAttackByZombie[candidateKey] = candidate
+end
+
+local function handleVehicleWorldSound(vehicle)
+    if not Tuning.vehicleDamageEnabled() then return end
+    vehicleWorldSoundSerials[vehicle] = worldTickSerial
+    local bucket = pendingVehicleMarkersByVehicle[vehicle]
+    local confirmed = {}
+    local pendingCount = 0
+    if bucket then
+        for zombieKey, entry in pairs(bucket) do
+            pendingCount = pendingCount + 1
+            if vehicleSignalsMatch(entry.markerSerial, worldTickSerial) then
+                confirmed[#confirmed + 1] = entry
+                bucket[zombieKey] = nil
             end
         end
-        for id, entry in pairs(zombieHitSignals) do
-            if (now - (entry.lastSeen or 0)) > 10000 then
-                zombieHitSignals[id] = nil
+        if not tableHasEntries(bucket) then pendingVehicleMarkersByVehicle[vehicle] = nil end
+    end
+    logAt(LOG_LEVELS.DEBUG, "Vehicle", string.format(
+        "VEHICLE_WORLD_SOUND side=%s vehicle=[%s] tick=%s pendingMarkers=%s confirmedMarkers=%s",
+        getSideLabel(), getVehicleLabel(vehicle), tostring(worldTickSerial),
+        tostring(pendingCount), tostring(#confirmed)))
+    for i = 1, #confirmed do
+        local entry = confirmed[i]
+        applyConfirmedVehicleMarker(entry.candidate, entry.markerSerial, worldTickSerial)
+    end
+end
+
+local function cleanupVehicleHitTracking()
+    for vehicle, bucket in pairs(pendingVehicleMarkersByVehicle) do
+        for zombieKey, entry in pairs(bucket) do
+            if worldTickSerial - (tonumber(entry.markerSerial) or 0) > VEHICLE_SOUND_WINDOW_TICKS then
+                logAt(LOG_LEVELS.DEBUG, "Vehicle", string.format(
+                    "VEHICLE_MARKER_EXPIRED schemaVersion=%s runtimeId=%s worldId=%s hitId=%s signalId=%s side=%s zombie=%s vehicle=[%s] markerTick=%s currentTick=%s reason=no_matching_world_sound action=skip_damage",
+                    tostring(LOG_SCHEMA_VERSION), tostring(debugRuntimeId),
+                    tostring(entry.worldId or debugWorldId), tostring(entry.hitId),
+                    tostring(entry.signalId), getSideLabel(),
+                    tostring(entry.candidate and entry.candidate.zombieId),
+                    getVehicleLabel(vehicle), tostring(entry.markerSerial),
+                    tostring(worldTickSerial)))
+                bucket[zombieKey] = nil
             end
         end
-        for id, entry in pairs(zombieHitSubjects) do
-            if (now - (entry.lastSeen or 0)) > 10000 then
-                zombieHitSubjects[id] = nil
-            end
+        if not tableHasEntries(bucket) then pendingVehicleMarkersByVehicle[vehicle] = nil end
+    end
+
+    if worldTickSerial % 600 ~= 0 then return end
+    for candidateKey, candidate in pairs(vehicleAttackByZombie) do
+        if worldTickSerial - (candidate.lastSeenSerial or 0) > 600 then
+            vehicleAttackByZombie[candidateKey] = nil
         end
-        for id, entry in pairs(vehicleHitSignals) do
-            if (now - (entry.lastSeen or 0)) > 10000 then
-                vehicleHitSignals[id] = nil
-            end
+    end
+    for vehicle, serial in pairs(vehicleWorldSoundSerials) do
+        if worldTickSerial - serial > 600 then
+            vehicleWorldSoundSerials[vehicle] = nil
         end
-        if currentLogLevel >= LOG_LEVELS.TRACE then
-            local cooldownCount, thumpSignalCount, thumpSubjectCount, vehicleSignalCount = 0, 0, 0, 0
-            for _ in pairs(zombieDamageCooldowns) do cooldownCount = cooldownCount + 1 end
-            for _ in pairs(zombieHitSignals) do thumpSignalCount = thumpSignalCount + 1 end
-            for _ in pairs(zombieHitSubjects) do thumpSubjectCount = thumpSubjectCount + 1 end
-            for _ in pairs(vehicleHitSignals) do vehicleSignalCount = vehicleSignalCount + 1 end
-            BHZ.log(string.format(
-                "State table sizes: cooldown=%d thumpSignals=%d thumpSubjects=%d vehicleSignals=%d",
-                cooldownCount, thumpSignalCount, thumpSubjectCount, vehicleSignalCount), "Perf")
+    end
+end
+
+local function cleanupDelegatedThumpablePairs(now)
+    for pairKey, bucket in pairs(pendingDelegatedThumpablePairs) do
+        pruneDelegatedThumpablePairBucket(pairKey, bucket, now)
+    end
+end
+
+local function onWorldSound(x, y, z, radius, volume, source)
+    -- IsoObject.Thump emits 40/40 before its bendable-fence damage check and
+    -- 20/20 afterwards. Counting both would damage the zombie twice per hit.
+    if not source or tonumber(radius) ~= 20 or tonumber(volume) ~= 20 then return end
+    -- Apply a menu change to the very next counted hit, without waiting for
+    -- the periodic diagnostic/settings refresh while the zombie keeps attacking.
+    refreshRuntimeSandboxSettings()
+    if instanceof(source, "IsoZombie") then
+        handleStructureWorldSound(source, x, y, z)
+    elseif instanceof(source, "BaseVehicle") then
+        handleVehicleWorldSound(source)
+    end
+end
+
+local function tryApplyOwnedDamage(args)
+    if not isClient() or type(args) ~= "table" then return false, "not_client_or_bad_args" end
+    local zombieId = tonumber(args.id)
+    local routeSeq = tonumber(args.routeSeq)
+    if not zombieId or zombieId <= 0 or not routeSeq then return false, "bad_identity" end
+    local key = tostring(zombieId) .. ":" .. tostring(routeSeq)
+    if processedServerDamage[key] then return true, "already_processed" end
+
+    local zombie = findZombieById(zombieId)
+    if not zombie then return false, "zombie_not_found" end
+    if not zombie:isAlive() or zombie:getHealth() <= 0 then return true, "zombie_dead" end
+    local owner = getZombieOwner(zombie)
+    local ownerPlayer = getZombieOwnerPlayer(zombie)
+    if owner == nil then return true, "server_authority_returned" end
+    if not ownerPlayer then return false, "owner_player_unavailable" end
+    if not isLocalPlayerObject(ownerPlayer) then return true, "owner_changed" end
+    if not shouldProcessZombie(zombie) then return false, "not_owner_yet" end
+
+    local damage = tonumber(args.dmg)
+    if not damage or damage <= 0 then return true, "bad_damage" end
+    local detail = detailFromArgs(args)
+    processedServerDamage[key] = getNowMs()
+    dispatchZombieDamage(zombie, zombieId, damage, tonumber(args.blood) or 1,
+        args.mat or "unknown", args.src or "thump", detail)
+    logAt(LOG_LEVELS.DEBUG, "MP", string.format(
+        "SERVER_ROUTE_APPLY hitId=%s zombie=%s seq=%s dmg=%.4f %s",
+        tostring(detail.hitId), tostring(zombieId), tostring(routeSeq), damage,
+        getZombieOwnerLabel(zombie)))
+    return true, "applied"
+end
+
+local function onServerCommand(module, command, args)
+    if module ~= "BHZ" or command ~= "applyOwnedDamage" then return end
+    local applied, reason = tryApplyOwnedDamage(args)
+    if applied then return end
+    if type(args) ~= "table" or not args.id or not args.routeSeq then return end
+    local key = tostring(args.id) .. ":" .. tostring(args.routeSeq)
+    args.expires = getNowMs() + ROUTED_DAMAGE_TTL_MS
+    pendingClientDamage[key] = args
+    logAt(LOG_LEVELS.DEBUG, "MP", string.format(
+        "SERVER_ROUTE_QUEUE hitId=%s zombie=%s seq=%s reason=%s",
+        tostring(args.hitId), tostring(args.id), tostring(args.routeSeq), tostring(reason)))
+end
+
+local function onTick()
+    -- Vehicle marker correlation remains frame-local. Structure callbacks are
+    -- not deduplicated: each 42.20 OnWorldSound represents one counted event.
+    vehicleDamageTickByZombie = {}
+    worldTickSerial = worldTickSerial + 1
+    local now = getNowMs()
+    cleanupVehicleHitTracking()
+    cleanupDelegatedThumpablePairs(now)
+    clientDirectMirror.cleanup(now)
+    if worldTickSerial % DEBUG_LOG_FLUSH_INTERVAL_TICKS == 0 then
+        refreshRuntimeSandboxSettings()
+        if BHZ.LOG_ENABLED then flushDebugLogBuffer() end
+    end
+    if worldTickSerial % DAMAGE_STATS_CLEANUP_INTERVAL_TICKS == 0 then
+        pruneZombieDamageStats(false)
+    end
+
+    for key, pending in pairs(pendingHealthVerification) do
+        if worldTickSerial >= (tonumber(pending.verifyAfterTick) or 0) then
+            local okHealth, observed = pcall(pending.zombie.getHealth, pending.zombie)
+            observed = okHealth and tonumber(observed) or nil
+            local expected = tonumber(pending.expected)
+            local status = "unavailable"
+            if observed and expected then
+                if observed > expected + 0.0005 then
+                    status = "restored"
+                    logAt(LOG_LEVELS.WARN, "Damage", string.format(
+                        "HEALTH_VERIFY_DIVERGENCE hitId=%s zombie=%s checkpoint=%s expected=%.4f observed=%.4f status=%s",
+                        tostring(pending.hitId), tostring(pending.zombieId),
+                        tostring(pending.checkpoint), expected, observed, status))
+                elseif observed < expected - 0.0005 then
+                    status = "lower_than_expected"
+                else
+                    status = "matched"
+                end
+            end
+            logAt(LOG_LEVELS.DEBUG, "Damage", string.format(
+                "HEALTH_VERIFY hitId=%s zombie=%s checkpoint=%s expected=%s observed=%s status=%s",
+                tostring(pending.hitId), tostring(pending.zombieId),
+                tostring(pending.checkpoint), tostring(expected), tostring(observed), status))
+            if pending.checkpoint == "next_tick" then
+                pending.checkpoint = "retention"
+                pending.verifyAfterTick = pending.retentionAfterTick or (worldTickSerial + 60)
+            else
+                pendingHealthVerification[key] = nil
+            end
         end
     end
 
-    -- Dispatch to appropriate handler
-    if stateName == "ThumpState" then
-        handleThumpDamage(zombie)
-    elseif stateName == "AttackVehicleState" then
-        handleVehicleDamage(zombie)
+    for key, args in pairs(pendingClientDamage) do
+        if now > (tonumber(args.expires) or 0) then
+            pendingClientDamage[key] = nil
+            logAt(LOG_LEVELS.WARN, "MP", "SERVER_ROUTE_EXPIRED key=" .. tostring(key))
+        else
+            local applied = tryApplyOwnedDamage(args)
+            if applied then pendingClientDamage[key] = nil end
+        end
     end
+
+    for key, pending in pairs(pendingServerRouteCommands) do
+        local zombie = pending.zombie
+        if now > (tonumber(pending.expires) or 0) or not zombie then
+            pendingServerRouteCommands[key] = nil
+            serverRoutedDamage[key] = nil
+            logAt(LOG_LEVELS.WARN, "MP", "SERVER_ROUTE_COMMAND_EXPIRED key=" .. tostring(key))
+        else
+            local owner = getZombieOwner(zombie)
+            local ownerPlayer = getZombieOwnerPlayer(zombie)
+            if owner == nil then
+                pendingServerRouteCommands[key] = nil
+                serverRoutedDamage[key] = nil
+                local args = pending.args
+                local currentHealth = tonumber(zombie:getHealth()) or 0
+                local targetHealth = tonumber(pending.targetHealth)
+                    or math.max(0, currentHealth - (tonumber(args.dmg) or 0))
+                if targetHealth < currentHealth then
+                    applyTargetHealthLocally(zombie, tonumber(args.id), targetHealth,
+                        tonumber(args.dmg), tonumber(args.blood) or 1, args.mat or "unknown",
+                        args.src or "thump", detailFromArgs(args))
+                    logAt(LOG_LEVELS.DEBUG, "MP", string.format(
+                        "SERVER_ROUTE_APPLY_AFTER_AUTH_RETURN hitId=%s key=%s dmg=%s hp=%.4f->%.4f",
+                        tostring(args.hitId), tostring(key), tostring(args.dmg),
+                        currentHealth, targetHealth))
+                else
+                    logAt(LOG_LEVELS.DEBUG, "MP", string.format(
+                        "SERVER_ROUTE_ALREADY_OBSERVED_AFTER_AUTH_RETURN hitId=%s key=%s dmg=%s hp=%.4f targetHp=%.4f",
+                        tostring(args.hitId), tostring(key), tostring(args.dmg),
+                        currentHealth, targetHealth))
+                end
+            elseif ownerPlayer then
+                local ownerChanged = (pending.lastPlayer ~= nil and pending.lastPlayer ~= ownerPlayer)
+                    or (pending.lastPlayer == nil and pending.lastAttemptPlayer ~= nil
+                        and pending.lastAttemptPlayer ~= ownerPlayer)
+                local retryDue = pending.lastPlayer == nil
+                    and worldTickSerial >= (tonumber(pending.nextRetryTick) or 0)
+                if ownerChanged or retryDue then
+                    pending.lastAttemptPlayer = ownerPlayer
+                    local okSend, sendError = pcall(sendServerCommand, ownerPlayer,
+                        "BHZ", "applyOwnedDamage", pending.args)
+                    pending.nextRetryTick = worldTickSerial + 30
+                    if okSend then
+                        pending.lastPlayer = ownerPlayer
+                        if serverRoutedDamage[key] then serverRoutedDamage[key].player = ownerPlayer end
+                        logAt(LOG_LEVELS.DEBUG, "MP", string.format(
+                            "SERVER_ROUTE_RESEND key=%s reason=%s ownerPlayer=%s",
+                            tostring(key), ownerChanged and "owner_changed" or "retry",
+                            getPlayerLabel(ownerPlayer)))
+                    else
+                        logAt(LOG_LEVELS.ERROR, "MP", string.format(
+                            "SERVER_ROUTE_RETRY_FAILED key=%s error=%s", tostring(key), tostring(sendError)))
+                    end
+                end
+            end
+        end
+    end
+
+    for key, timestamp in pairs(processedServerDamage) do
+        if now - (tonumber(timestamp) or 0) > ROUTED_DAMAGE_TTL_MS then
+            processedServerDamage[key] = nil
+        end
+    end
+    for key, entry in pairs(serverRoutedDamage) do
+        if now > (tonumber(entry.expires) or 0) then serverRoutedDamage[key] = nil end
+    end
+end
+
+local function flushDiagnosticsAtLifecycleEnd(reason)
+    if not debugLogInitialized or debugLogFailed then return end
+    if diagnosticsLifecycleEnded then
+        flushDebugLogBuffer()
+        return
+    end
+    diagnosticsLifecycleEnded = true
+    writeDebugFileRaw(string.format(
+        "BHZDebug sessionEnd schemaVersion=%s ts=%s runtimeId=%s worldId=%s reason=%s",
+        tostring(LOG_SCHEMA_VERSION), getDebugTimestamp(), tostring(debugRuntimeId),
+        tostring(debugWorldId), tostring(reason)), true)
+    flushDebugLogBuffer()
+end
+
+local function flushDiagnosticsAtSaveCheckpoint(reason)
+    if not debugLogInitialized or debugLogFailed then return end
+    writeDebugFileRaw(string.format(
+        "BHZDebug sessionCheckpoint schemaVersion=%s ts=%s runtimeId=%s worldId=%s reason=%s",
+        tostring(LOG_SCHEMA_VERSION), getDebugTimestamp(), tostring(debugRuntimeId),
+        tostring(debugWorldId), tostring(reason)), true)
+    flushDebugLogBuffer()
 end
 
 -- ########################################################################
 -- ##  SERVER-SIDE RPC HANDLER
 -- ########################################################################
 
--- Maximum damage per RPC (safety clamp against abuse: max 50% health per call)
-local MAX_RPC_DAMAGE = 0.5
--- Minimum server-side cooldown (stricter than client's default 750ms would
--- be redundant; use 250ms to accept bursts within the client's throttle)
-local SERVER_MIN_COOLDOWN = 250
+local function coordinatesAreNearZombie(zombie, x, y, z)
+    x, y, z = tonumber(x), tonumber(y), tonumber(z)
+    if not x or not y or not z then return false end
+    local okPosition, zx, zy, zz = pcall(function()
+        return zombie:getX(), zombie:getY(), zombie:getZ()
+    end)
+    if not okPosition then return false end
+    return math.abs((tonumber(zx) or 0) - x) <= 3
+        and math.abs((tonumber(zy) or 0) - y) <= 3
+        and math.abs((tonumber(zz) or 0) - z) <= 1
+end
 
--- Look up a zombie by online ID on the server. No direct getter exists in
--- Lua so we scan the current cell's zombie list. O(n) per RPC, but n is
--- bounded by rendered zombies and RPCs are gated by the 750ms client cooldown.
-local function findServerZombieById(zombieId)
-    local cell = getCell()
-    if not cell then return nil end
-    local list = cell:getZombieList()
-    if not list then return nil end
-    for i = 0, list:size() - 1 do
-        local z = list:get(i)
-        if z and z:getOnlineID() == zombieId then
-            return z
-        end
+function clientDirectMirror.getRemovedBarricadeDamage(zombie, source, detail,
+        requestedDamage, priorValidation)
+    if DAMAGE_MODE == 3 or DAMAGE_MODE == 6 then return nil end
+    local resolvedTargetMismatch = type(priorValidation) == "string"
+        and string.sub(priorValidation, 1, 25) == "resolved_target_mismatch:"
+    if source ~= "thump"
+       or (priorValidation ~= "missing_target"
+           and priorValidation ~= "requires_server_route"
+           and not resolvedTargetMismatch)
+       or type(detail) ~= "table"
+       or detail.targetType ~= "IsoBarricade"
+       or detail.authorityFamily ~= "client_direct"
+       or detail.authorityDecision ~= "apply_local"
+       or detail.formula ~= "base*materialMult"
+       or detail.eventCount ~= 1
+       or detail.eventCountModel ~= "per_callback"
+       or tonumber(detail.timeScale) ~= 1
+       or detail.timeMultSource ~= "B42.20ThumpFramePerCallback"
+       or detail.objectMultRaw ~= "nil"
+       or tonumber(detail.objectMult) ~= 1 then
+        return nil
     end
-    return nil
+
+    if not clientDirectMirror.getKey(getZombieId(zombie),
+        detail.targetX, detail.targetY, detail.targetZ)
+       or not coordinatesAreNearZombie(zombie,
+            detail.targetX, detail.targetY, detail.targetZ) then
+        return nil
+    end
+
+    local materialType = detail.material
+    if materialType ~= "WOOD" and materialType ~= "METAL" then return nil end
+    local expectedMaterialMultiplier = MaterialDamageMultiplier[materialType]
+    local base = tonumber(detail.base)
+    local materialMultiplier = tonumber(detail.materialMult)
+    local scaledBase = BHZ.THUMP_DMG * Tuning.toughnessScale
+    if not base or math.abs(base - scaledBase) > 0.000001
+       or not materialMultiplier
+       or math.abs(materialMultiplier - expectedMaterialMultiplier) > 0.000001 then
+        return nil
+    end
+
+    local expectedDamage = scaledBase * expectedMaterialMultiplier
+    if not requestedDamage
+       or math.abs(requestedDamage - expectedDamage) > 0.000001 then
+        return nil
+    end
+    return expectedDamage
+end
+
+local function getExpectedRpcDamage(zombie, source, detail)
+    if source == "thump" then
+        detail = detail or {}
+        local hasCoordinates = detail.targetX ~= nil and detail.targetY ~= nil and detail.targetZ ~= nil
+        if hasCoordinates and not coordinatesAreNearZombie(zombie,
+            detail.targetX, detail.targetY, detail.targetZ) then
+            return nil, "target_out_of_range"
+        end
+        if not hasCoordinates and zombie:getCurrentStateName() ~= "ThumpState" then
+            return nil, "wrong_state"
+        end
+        local target = resolveThumpTarget(zombie,
+            hasCoordinates and detail.targetX or nil,
+            hasCoordinates and detail.targetY or nil,
+            hasCoordinates and detail.targetZ or nil)
+        if not target then return nil, "missing_target", "nil" end
+        local resolvedTargetType = getTargetTypeName(target)
+        if getStructureAuthorityFamily(target) == "server_routed" then
+            return nil, "requires_server_route", resolvedTargetType
+        end
+        local damage = calculateStructureDamage(zombie, target, "RpcValidation")
+        return damage, damage and "ok" or "structure_not_eligible", resolvedTargetType
+    end
+    if source == "vehicle" then
+        detail = detail or {}
+        local hasCoordinates = detail.vehicleX ~= nil and detail.vehicleY ~= nil and detail.vehicleZ ~= nil
+        if hasCoordinates and not coordinatesAreNearZombie(zombie,
+            detail.vehicleX, detail.vehicleY, detail.vehicleZ) then
+            return nil, "vehicle_out_of_range"
+        end
+        if not hasCoordinates and zombie:getCurrentStateName() ~= "AttackVehicleState" then
+            return nil, "wrong_state"
+        end
+        local target, vehicle = getVehicleTarget(zombie)
+        if not vehicle then return nil, "missing_vehicle" end
+        if hasCoordinates then
+            local okVehiclePosition, vx, vy, vz = pcall(function()
+                return vehicle:getX(), vehicle:getY(), vehicle:getZ()
+            end)
+            if not okVehiclePosition
+               or math.abs((tonumber(vx) or 0) - detail.vehicleX) > 1
+               or math.abs((tonumber(vy) or 0) - detail.vehicleY) > 1
+               or math.abs((tonumber(vz) or 0) - detail.vehicleZ) > 1 then
+                return nil, "vehicle_coordinate_mismatch"
+            end
+        end
+        local damage = calculateVehicleDamage(zombie, vehicle, target, "RpcValidation")
+        return damage, damage and "ok" or "vehicle_not_eligible"
+    end
+    return nil, "unknown_source"
 end
 
 local function onServerApplyDamage(player, args)
@@ -1577,103 +3357,127 @@ local function onServerApplyDamage(player, args)
         logAt(LOG_LEVELS.DEBUG, "MP", "RPC_REJECT reason=args_not_table player=" .. getPlayerLabel(player))
         return
     end
-    local zombieId = args.id
-    local damage = args.dmg
+    local zombieId = tonumber(args.id)
+    local damage = tonumber(args.dmg)
     local targetHealth = tonumber(args.hp)
-    local bloodIntensity = args.blood or 1
+    local bloodIntensity = tonumber(args.blood) or 1
     local source = args.src or "rpc"
     local materialType = args.mat or "unknown"
-    local detail = {
-        formula = args.formula,
-        base = tonumber(args.base),
-        material = materialType,
-        materialMult = tonumber(args.materialMult),
-        objectMult = tonumber(args.objectMult),
-        objectMultRaw = args.objectMultRaw,
-        cooldown = args.cooldown,
-        effectiveCooldown = args.effectiveCooldown,
-        timeScale = args.timeScale,
-        target = args.target,
-        vehicle = args.vehicle,
-        part = args.part,
-        event = args.event,
-    }
+    local routeSeq = tonumber(args.routeSeq)
+    local detail = detailFromArgs(args)
+    local rpcCorrelation = string.format("hitId=%s clientHitSeq=%s routeSeq=%s",
+        tostring(detail.hitId), tostring(detail.clientHitSeq), tostring(routeSeq))
 
-    if type(zombieId) ~= "number" or zombieId <= 0 then
-        logAt(LOG_LEVELS.DEBUG, "MP", "RPC_REJECT reason=bad_zombie_id player=" .. getPlayerLabel(player))
+    if not zombieId or zombieId <= 0 then
+        logAt(LOG_LEVELS.DEBUG, "MP", "RPC_REJECT reason=bad_zombie_id " .. rpcCorrelation .. " player=" .. getPlayerLabel(player))
         return
     end
-    if type(damage) ~= "number" or damage <= 0 then
-        logAt(LOG_LEVELS.DEBUG, "MP", "RPC_REJECT reason=bad_damage player=" .. getPlayerLabel(player) .. " zombie=" .. tostring(zombieId))
+    if not damage or damage <= 0 or damage ~= damage or damage == math.huge then
+        logAt(LOG_LEVELS.DEBUG, "MP", "RPC_REJECT reason=bad_damage " .. rpcCorrelation .. " player=" .. getPlayerLabel(player) .. " zombie=" .. tostring(zombieId))
         return
     end
 
-    -- Clamp damage to prevent abuse
-    if damage > MAX_RPC_DAMAGE then
-        logAt(LOG_LEVELS.DEBUG, "MP", string.format(
-            "RPC_CLAMP_DAMAGE player=%s zombie=%s requested=%.4f max=%.4f",
-            getPlayerLabel(player), tostring(zombieId), damage, MAX_RPC_DAMAGE))
-        damage = MAX_RPC_DAMAGE
-    end
-
-    -- Server-side cooldown safety net
-    local currentTime = getTimestampMs()
-    local lastTime = zombieDamageCooldowns[zombieId]
-    local effectiveServerCooldown, serverTimeScale = getEffectiveCooldown(SERVER_MIN_COOLDOWN)
-    if lastTime and (currentTime - lastTime) < effectiveServerCooldown then
-        logAt(LOG_LEVELS.TRACE, "MP", string.format(
-            "RPC_REJECT reason=server_cooldown player=%s zombie=%s delta=%s cooldown=%s effectiveCooldown=%.1f timeScale=%.2f",
-            getPlayerLabel(player), tostring(zombieId), tostring(currentTime - lastTime),
-            tostring(SERVER_MIN_COOLDOWN), effectiveServerCooldown, serverTimeScale))
-        return
-    end
-
-    local zombie = findServerZombieById(zombieId)
+    local zombie = findZombieById(zombieId)
     if not zombie then
-        logAt(LOG_LEVELS.DEBUG, "MP", "RPC_REJECT reason=zombie_not_found player=" .. getPlayerLabel(player) .. " zombie=" .. tostring(zombieId))
+        logAt(LOG_LEVELS.DEBUG, "MP", "RPC_REJECT reason=zombie_not_found " .. rpcCorrelation .. " player=" .. getPlayerLabel(player) .. " zombie=" .. tostring(zombieId))
         return
     end
-    if not zombie:isAlive() then
-        logAt(LOG_LEVELS.DEBUG, "MP", "RPC_REJECT reason=zombie_not_alive player=" .. getPlayerLabel(player) .. " zombie=" .. tostring(zombieId))
-        return
-    end
-    if zombie:getHealth() <= 0 then
+    local owner = getZombieOwner(zombie)
+    local ownerPlayer = getZombieOwnerPlayer(zombie)
+    if owner == nil then
         logAt(LOG_LEVELS.DEBUG, "MP", string.format(
-            "RPC_REJECT reason=zombie_zero_hp player=%s zombie=%s hp=%.3f",
-            getPlayerLabel(player), tostring(zombieId), zombie:getHealth()))
+            "RPC_REJECT reason=server_owned %s player=%s zombie=%s",
+            rpcCorrelation, getPlayerLabel(player), tostring(zombieId)))
+        return
+    end
+    if not player then
+        logAt(LOG_LEVELS.DEBUG, "MP", string.format(
+            "RPC_REJECT reason=missing_sender %s zombie=%s %s",
+            rpcCorrelation, tostring(zombieId), getZombieOwnerLabel(zombie)))
+        return
+    end
+    if not ownerPlayer then
+        logAt(LOG_LEVELS.DEBUG, "MP", string.format(
+            "RPC_REJECT reason=owner_player_unavailable %s player=%s zombie=%s %s",
+            rpcCorrelation, getPlayerLabel(player), tostring(zombieId), getZombieOwnerLabel(zombie)))
+        return
+    end
+    if ownerPlayer ~= player then
+        logAt(LOG_LEVELS.DEBUG, "MP", string.format(
+            "RPC_REJECT reason=owner_mismatch %s player=%s expected=%s zombie=%s %s",
+            rpcCorrelation, getPlayerLabel(player), getPlayerLabel(ownerPlayer), tostring(zombieId),
+            getZombieOwnerLabel(zombie)))
         return
     end
 
-    -- Client RPCs are only valid for zombies delegated to that same player.
-    -- Server-owned zombies are damaged directly by the server OnZombieUpdate
-    -- path and should not accept client-forged damage commands.
-    local okOwner, ownerPlayer = false, nil
-    if zombie.getOwnerPlayer then
-        okOwner, ownerPlayer = pcall(zombie.getOwnerPlayer, zombie)
+    local routeKey = routeSeq and (tostring(zombieId) .. ":" .. tostring(routeSeq)) or nil
+    local routed = routeKey and serverRoutedDamage[routeKey] or nil
+    local expectedDamage, validationReason, resolvedTargetType
+    if routeSeq then
+        if not routed then
+            logAt(LOG_LEVELS.DEBUG, "MP", string.format(
+                "RPC_REJECT reason=unknown_route %s player=%s zombie=%s seq=%s",
+                rpcCorrelation, getPlayerLabel(player), tostring(zombieId), tostring(routeSeq)))
+            return
+        end
+        if routed.player and player and routed.player ~= player then
+            logAt(LOG_LEVELS.DEBUG, "MP", string.format(
+                "RPC_REJECT reason=route_owner_mismatch %s player=%s zombie=%s seq=%s",
+                rpcCorrelation, getPlayerLabel(player), tostring(zombieId), tostring(routeSeq)))
+            return
+        end
+        expectedDamage = tonumber(routed.damage)
+        validationReason = "server_route"
+    else
+        expectedDamage, validationReason, resolvedTargetType =
+            getExpectedRpcDamage(zombie, source, detail)
+        local targetMismatch = detail.targetType == "IsoBarricade"
+            and resolvedTargetType ~= nil
+            and resolvedTargetType ~= "nil"
+            and resolvedTargetType ~= detail.targetType
+        if not expectedDamage or targetMismatch then
+            local priorValidation = targetMismatch
+                and ("resolved_target_mismatch:" .. tostring(resolvedTargetType))
+                or validationReason
+            local fallbackDamage = clientDirectMirror.getRemovedBarricadeDamage(
+                zombie, source, detail, damage, priorValidation)
+            if fallbackDamage then
+                expectedDamage = fallbackDamage
+                validationReason = "removed_client_direct_barricade"
+                logAt(LOG_LEVELS.DEBUG, "MP", string.format(
+                    "RPC_VALIDATION_FALLBACK schemaVersion=%s runtimeId=%s worldId=%s hitId=%s clientHitSeq=%s player=%s zombie=%s targetType=%s resolvedTargetType=%s target=%s,%s,%s material=%s base=%s materialMult=%s objectMult=%s requested=%.4f expected=%.4f priorValidation=%s reason=removed_client_direct_barricade action=accept",
+                    tostring(LOG_SCHEMA_VERSION), tostring(debugRuntimeId), tostring(debugWorldId),
+                    tostring(detail.hitId), tostring(detail.clientHitSeq), getPlayerLabel(player),
+                    tostring(zombieId), tostring(detail.targetType), tostring(resolvedTargetType),
+                    tostring(detail.targetX),
+                    tostring(detail.targetY), tostring(detail.targetZ), tostring(detail.material),
+                    tostring(detail.base), tostring(detail.materialMult), tostring(detail.objectMult),
+                    damage, expectedDamage, tostring(priorValidation)))
+            elseif targetMismatch then
+                -- Never validate an already-removed barricade against the newly
+                -- exposed window/door. The strict fallback must validate the
+                -- original client-direct payload or the RPC remains rejected.
+                expectedDamage = nil
+                validationReason = priorValidation
+            end
+        end
     end
-    if okOwner then
-        if not ownerPlayer then
-            logAt(LOG_LEVELS.DEBUG, "MP", string.format(
-                "RPC_REJECT reason=no_owner_player player=%s zombie=%s %s",
-                getPlayerLabel(player), tostring(zombieId), getZombieOwnerLabel(zombie)))
-            return
-        end
-        if player and ownerPlayer ~= player then
-            logAt(LOG_LEVELS.DEBUG, "MP", string.format(
-                "RPC_REJECT reason=owner_mismatch player=%s expected=%s zombie=%s %s",
-                getPlayerLabel(player), getPlayerLabel(ownerPlayer), tostring(zombieId),
-                getZombieOwnerLabel(zombie)))
-            return
-        end
+
+    if not expectedDamage or damage > expectedDamage + 0.0005 then
+        logAt(LOG_LEVELS.DEBUG, "MP", string.format(
+            "RPC_REJECT reason=damage_validation %s player=%s zombie=%s requested=%.4f expected=%s validation=%s",
+            rpcCorrelation, getPlayerLabel(player), tostring(zombieId), damage, tostring(expectedDamage),
+            tostring(validationReason)))
+        return
     end
 
     local requestedTargetHealth = targetHealth
-    if type(targetHealth) ~= "number" then
+    if not targetHealth or targetHealth ~= targetHealth then
         targetHealth = zombie:getHealth() - damage
     end
     if targetHealth < 0 then targetHealth = 0 end
 
-    -- Do not let a client request more than the clamped damage for this RPC.
+    -- Do not let a client request more than the validated damage for this RPC.
     -- If the regular zombie sync already delivered this same health first,
     -- targetHealth will equal current health and this will not double-apply.
     local minimumAllowedHealth = zombie:getHealth() - damage
@@ -1686,12 +3490,21 @@ local function onServerApplyDamage(player, args)
     end
 
     logAt(LOG_LEVELS.DEBUG, "MP", string.format(
-        "RPC_APPLY player=%s zombie=%s hpNow=%.3f targetHp=%.3f dmg=%.4f src=%s blood=%s %s",
+        "RPC_APPLY hitId=%s clientHitSeq=%s routeSeq=%s player=%s zombie=%s hpNow=%.3f targetHp=%.3f dmg=%.4f src=%s blood=%s %s",
+        tostring(detail.hitId), tostring(detail.clientHitSeq), tostring(routeSeq),
         getPlayerLabel(player), tostring(zombieId), zombie:getHealth(), targetHealth,
         damage, source, tostring(bloodIntensity), getZombieOwnerLabel(zombie)))
 
-    zombieDamageCooldowns[zombieId] = currentTime
+    if routeKey then
+        serverRoutedDamage[routeKey] = nil
+        pendingServerRouteCommands[routeKey] = nil
+    end
     applyTargetHealthLocally(zombie, zombieId, targetHealth, damage, bloodIntensity, materialType, source, detail)
+    if not routeKey and source == "thump"
+       and detail.authorityFamily == "client_direct"
+       and detail.authorityDecision == "apply_local" then
+        clientDirectMirror.queue(zombieId, detail)
+    end
 end
 
 local function onClientCommand(module, command, player, args)
@@ -1713,14 +3526,33 @@ else
     print("[BHZ] WARNING: Events.OnLoad not available - mod may not initialize")
 end
 
--- Both thump and vehicle damage: OnZombieUpdate fires per-zombie on the side
--- that owns the zombie's state machine (server for server-owned, client for
--- client-delegated via IsoZombie.authOwner).
+if Events.OnServerStarted then
+    Events.OnServerStarted.Add(onDedicatedServerStarted)
+end
+
+-- Vanilla structure Thump() emits OnWorldSound after a real hit. Vehicle world
+-- sounds are retained as correlation diagnostics for the AnimSet marker path.
+if Events.OnWorldSound then
+    eventRegistration.onWorldSound = true
+    Events.OnWorldSound.Add(onWorldSound)
+else
+    print("[BHZ] WARNING: Events.OnWorldSound not available - structure damage disabled")
+end
+
+-- Vehicle-only snapshots are paired with the exact marker emitted by the
+-- versioned B42.20 attack-vehicle AnimSet nodes.
 if Events.OnZombieUpdate then
     eventRegistration.onZombieUpdate = true
     Events.OnZombieUpdate.Add(onZombieUpdate)
 else
-    print("[BHZ] WARNING: Events.OnZombieUpdate not available - mod will not function")
+    print("[BHZ] WARNING: Events.OnZombieUpdate not available - vehicle damage disabled")
+end
+
+if Events.OnTick then
+    eventRegistration.onTick = true
+    Events.OnTick.Add(onTick)
+else
+    print("[BHZ] WARNING: Events.OnTick not available - MP route retries disabled")
 end
 
 -- Server receives damage RPCs from clients that own delegated zombies
@@ -1729,4 +3561,40 @@ if Events.OnClientCommand then
     Events.OnClientCommand.Add(onClientCommand)
 else
     print("[BHZ] WARNING: Events.OnClientCommand not available - MP damage disabled")
+end
+
+-- Dedicated servers route door and construction hits back to the client that
+-- owns the delegated zombie so the next normal zombie packet retains health.
+if Events.OnServerCommand then
+    eventRegistration.onServerCommand = true
+    Events.OnServerCommand.Add(onServerCommand)
+else
+    print("[BHZ] WARNING: Events.OnServerCommand not available - delegated server-hit routing disabled")
+end
+
+if Events.OnMainMenuEnter then
+    eventRegistration.onMainMenuEnter = true
+    Events.OnMainMenuEnter.Add(function() flushDiagnosticsAtLifecycleEnd("main_menu") end)
+end
+
+if Events.OnPostSave then
+    eventRegistration.onPostSave = true
+    Events.OnPostSave.Add(function() flushDiagnosticsAtSaveCheckpoint("post_save") end)
+end
+
+if Events.OnServerFinishSaving then
+    eventRegistration.onServerFinishSaving = true
+    Events.OnServerFinishSaving.Add(function()
+        flushDiagnosticsAtSaveCheckpoint("server_finish_saving")
+    end)
+end
+
+if Events.OnDisconnect then
+    eventRegistration.onDisconnect = true
+    Events.OnDisconnect.Add(function() flushDiagnosticsAtLifecycleEnd("disconnect") end)
+end
+
+local defaultsUILoaded, defaultsUIError = pcall(require, "BHZDefaultsUI")
+if not defaultsUILoaded then
+    print("[BHZDefaults] load failed error=" .. tostring(defaultsUIError))
 end

@@ -1,0 +1,10 @@
+BHZDebug sessionStart schemaVersion=3 ts=11000 sessionId=session-vehicle-missing runtimeId=sp-vehicle-missing worldId=world-vehicle-missing segment=1 configRevision=1 version=2.2.7 pz=42.20.2 role=sp side=sp logLevel=5 file=Lua/BHZDebug-sp.log reason=world_load
+ts=11001 [BHZCore/Environment] schemaVersion=3 pz=42.20.2 bhz=2.2.7 side=sp
+ts=11002 [BHZCore/Sandbox] BHZ BaseDamage=18 VehicleBaseDamage=15 DamageMode=1
+ts=11003 [BHZCore/ZombieLore] Toughness=2 Speed=2
+ts=11004 [BHZCore/Mods] count=1 activeMods=[BarricadesHurtZombies]
+ts=11005 [BHZCore/Config] schemaVersion=3 configRevision=1 side=sp base=18.00 vehicleBase=15.00 mode=1
+ts=11006 [BHZCore/Events] schemaVersion=3 registered onLoad=true onWorldSound=true onTick=true
+ts=11010 [BHZCore/Damage] HIT_APPLY schemaVersion=3 runtimeId=sp-vehicle-missing worldId=world-vehicle-missing hitId=none signalId=none side=sp zombie=51 eventCount=1 eventCountModel=vehicle_marker
+ts=11011 [BHZCore/Damage] HIT_APPLY schemaVersion=3 runtimeId=sp-vehicle-missing worldId=world-vehicle-missing hitId=none signalId=none side=sp zombie=52 eventCount=1 eventCountModel=vehicle_marker
+BHZDebug sessionEnd schemaVersion=3 ts=11020 runtimeId=sp-vehicle-missing worldId=world-vehicle-missing reason=main_menu

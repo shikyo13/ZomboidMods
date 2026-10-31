@@ -1,0 +1,24 @@
+BHZDebug sessionStart schemaVersion=3 ts=7000 sessionId=session-authority-server runtimeId=server-authority worldId=world-authority-server segment=1 configRevision=1 version=2.2.7 pz=42.20.2 role=server side=server logLevel=5 file=Lua/BHZDebug-server.log reason=world_load
+ts=7001 [BHZCore/Environment] schemaVersion=3 pz=42.20.2 bhz=2.2.7 side=server isClient=false isServer=true debugFile=Lua/BHZDebug-server.log
+ts=7002 [BHZCore/Sandbox] BHZ BaseDamage=18 VehicleBaseDamage=15 DamageMode=1
+ts=7003 [BHZCore/ZombieLore] Toughness=2 Speed=2
+ts=7004 [BHZCore/Mods] count=1 activeMods=[BarricadesHurtZombies]
+ts=7005 [BHZCore/Config] schemaVersion=3 configRevision=1 side=server base=18.00 vehicleBase=15.00 mode=1
+ts=7006 [BHZCore/Events] schemaVersion=3 registered onLoad=true onWorldSound=true onZombieUpdate=true onTick=true onClientCommand=true onServerCommand=true
+ts=7010 [BHZCore/Authority] STRUCTURE_SIGNAL schemaVersion=3 runtimeId=server-authority worldId=world-authority-server signalId=world-authority-server:structure:1 side=server family=client_direct decision=apply_local reason=server_owned correlationKey=42|100,200,0 ownerPresent=false
+ts=7011 [BHZCore/Damage] HIT_APPLY schemaVersion=3 runtimeId=server-authority worldId=world-authority-server hitId=world-authority-server:structure:1 signalId=world-authority-server:structure:1 side=server zombie=42 eventCount=1 eventCountModel=per_callback
+ts=7012 [BHZCore/Damage] HEALTH_VERIFY schemaVersion=3 runtimeId=server-authority worldId=world-authority-server hitId=world-authority-server:structure:1 zombie=42 checkpoint=next_tick expected=1.82 observed=1.82 status=matched
+ts=7072 [BHZCore/Damage] HEALTH_VERIFY schemaVersion=3 runtimeId=server-authority worldId=world-authority-server hitId=world-authority-server:structure:1 zombie=42 checkpoint=retention expected=1.82 observed=1.82 status=matched
+BHZDebug sessionEnd schemaVersion=3 ts=7080 runtimeId=server-authority worldId=world-authority-server reason=world_reload
+BHZDebug sessionStart schemaVersion=3 ts=8000 sessionId=session-authority-listen runtimeId=listen-authority worldId=world-authority-listen segment=1 configRevision=1 version=2.2.7 pz=42.20.2 role=listen side=listen logLevel=5 file=Lua/BHZDebug-listen.log reason=world_load
+ts=8001 [BHZCore/Environment] schemaVersion=3 pz=42.20.2 bhz=2.2.7 side=listen isClient=true isServer=true debugFile=Lua/BHZDebug-listen.log
+ts=8002 [BHZCore/Sandbox] BHZ BaseDamage=18 VehicleBaseDamage=15 DamageMode=1
+ts=8003 [BHZCore/ZombieLore] Toughness=2 Speed=2
+ts=8004 [BHZCore/Mods] count=1 activeMods=[BarricadesHurtZombies]
+ts=8005 [BHZCore/Config] schemaVersion=3 configRevision=1 side=listen base=18.00 vehicleBase=15.00 mode=1
+ts=8006 [BHZCore/Events] schemaVersion=3 registered onLoad=true onWorldSound=true onZombieUpdate=true onTick=true onClientCommand=true onServerCommand=true
+ts=8010 [BHZCore/Authority] STRUCTURE_SIGNAL schemaVersion=3 runtimeId=listen-authority worldId=world-authority-listen signalId=world-authority-listen:structure:1 side=listen family=client_direct decision=apply_local reason=listen_authority correlationKey=43|101,200,0 ownerPresent=true
+ts=8011 [BHZCore/Damage] HIT_APPLY schemaVersion=3 runtimeId=listen-authority worldId=world-authority-listen hitId=world-authority-listen:structure:1 signalId=world-authority-listen:structure:1 side=listen zombie=43 eventCount=1 eventCountModel=per_callback
+ts=8012 [BHZCore/Damage] HEALTH_VERIFY schemaVersion=3 runtimeId=listen-authority worldId=world-authority-listen hitId=world-authority-listen:structure:1 zombie=43 checkpoint=next_tick expected=1.82 observed=1.82 status=matched
+ts=8072 [BHZCore/Damage] HEALTH_VERIFY schemaVersion=3 runtimeId=listen-authority worldId=world-authority-listen hitId=world-authority-listen:structure:1 zombie=43 checkpoint=retention expected=1.82 observed=1.82 status=matched
+BHZDebug sessionEnd schemaVersion=3 ts=8080 runtimeId=listen-authority worldId=world-authority-listen reason=main_menu

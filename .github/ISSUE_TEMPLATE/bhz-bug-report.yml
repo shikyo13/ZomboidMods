@@ -1,0 +1,114 @@
+name: BHZ bug report
+description: Report Barricades Hurt Zombies behavior with the diagnostics needed to reproduce it.
+title: "[BHZ] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for helping test BHZ. Multiplayer ownership bugs cannot be confirmed from a client-only description or screenshot.
+
+        Before reproducing, set `DebugMode=true`, `VehicleDebugMode=false`, and `LogLevel=5`. Reproduce one object type, return SP/client/listen roles to a normal disconnect or main menu, and finish a dedicated-server save so its final `server_finish_saving` checkpoint is written. Then attach every new `%USERPROFILE%\Zomboid\Lua\BHZDebug*.log` from the involved client, host, and server. Do not combine or trim the files.
+
+        v2.3.0 schema-v3 diagnostics omit usernames and raw connection labels, but they still contain world coordinates and the active mod list. GitHub issue attachments are public.
+
+  - type: dropdown
+    id: runtime
+    attributes:
+      label: Runtime
+      options:
+        - Singleplayer
+        - Hosted multiplayer
+        - Dedicated multiplayer
+    validations:
+      required: true
+
+  - type: input
+    id: pz-version
+    attributes:
+      label: Project Zomboid version
+      placeholder: "pz=42.20_ffe7a8a4b1 from the BHZ session header; confirm Steam build ID 24574865 separately"
+    validations:
+      required: true
+
+  - type: input
+    id: bhz-version
+    attributes:
+      label: BHZ version
+      placeholder: "2.3.0"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: target
+    attributes:
+      label: Object being attacked
+      multiple: true
+      options:
+        - Window
+        - Wood barricade
+        - Metal barricade
+        - Door
+        - Constructed wall, gate, or other IsoThumpable
+        - Occupied vehicle
+        - Unknown or other
+    validations:
+      required: true
+
+  - type: textarea
+    id: game-speed
+    attributes:
+      label: Game speed during the reproduction
+      description: State whether the bad hit occurred at normal speed, accelerated time, sleep/server fast-forward, or more than one speed.
+      placeholder: "Example: 1x baseline was correct; 4x missed two visible strikes."
+    validations:
+      required: true
+
+  - type: textarea
+    id: observed
+    attributes:
+      label: What happened in game?
+      description: Describe visible health, blood, hit count, death, healing, or other incorrect behavior.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction steps
+      placeholder: |
+        1. Start a new hosted game...
+        2. Let one client-owned zombie attack one window at normal speed...
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Fresh BHZ logs and analyzer result
+      description: Drag every new BHZDebug*.log here. For MP, include all client/host/server roles. You may also paste the output of tools/analyze-bhz-log.ps1.
+      placeholder: "Attach files here, or explain exactly why no BHZ diagnostic file was created."
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: confirmation
+    attributes:
+      label: Diagnostic confirmation
+      options:
+        - label: I removed or disabled older BHZ copies and confirmed the fresh session header contains `schemaVersion=3`, `version=2.3.0`, and `pz=42.20_ffe7a8a4b1`.
+          required: true
+        - label: I enabled diagnostics before reproducing on the version reported above.
+          required: true
+        - label: I captured the role-appropriate lifecycle terminal (`sessionEnd` for SP/client/listen, or the final `server_finish_saving` checkpoint for dedicated server) before copying the logs.
+          required: true
+        - label: I attached every new role-specific BHZDebug*.log, or explained why a file was not created.
+          required: true
+        - label: I understand that hosted/dedicated MP requires both client and server evidence before the fix can be called fully confirmed.
+          required: true

@@ -1,0 +1,10 @@
+BHZDebug sessionStart ts=5000 schemaVersion=2 sessionId=session-c runtimeId=server-a worldId=server-a:1 configRevision=1 role=server version=2.2.6 pz=42.20.2 logLevel=5 file=Lua/BHZDebug-server.log reason=world_load
+Format: ts=<getTimestampMs> [BHZCore/<category>] <message>
+ts=5001 [BHZCore/Session] SNAPSHOT schemaVersion=2 snapshotSerial=1 reason=world_load sessionId=session-c runtimeId=server-a worldId=server-a:1 configRevision=1 role=server
+ts=5002 [BHZCore/Environment] schemaVersion=2 pz=42.20.2 bhz=2.2.6 side=server isClient=false isServer=true debugFile=Lua/BHZDebug-server.log
+ts=5003 [BHZCore/Sandbox] BHZ BaseDamage=5 VehicleBaseDamage=15 DamageMode=1
+ts=5004 [BHZCore/ZombieLore] Toughness=2 Speed=2
+ts=5005 [BHZCore/Mods] count=1 activeMods=[BarricadesHurtZombies]
+ts=5006 [BHZCore/Config] schemaVersion=2 configRevision=1 base=5.00 mode=1
+ts=5007 [BHZCore/Events] schemaVersion=2 onWorldSound=true onServerCommand=true
+ts=5100 [BHZCore/Authority] STRUCTURE_SIGNAL runtimeId=server-a worldId=server-a:1 signalId=server-a:1 worldTick=10 side=server zombie=42 family=client_direct decision=route_owner reason=delegated targetClass=IsoWindow targetPos=100,200,0

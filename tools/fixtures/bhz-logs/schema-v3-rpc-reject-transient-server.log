@@ -1,0 +1,10 @@
+BHZDebug sessionStart schemaVersion=3 ts=32000 sessionId=session-rpc-reject-transient runtimeId=server-rpc-reject-transient worldId=world-rpc-reject-transient segment=1 configRevision=1 version=2.2.7 pz=42.20.2 role=server side=server logLevel=5 file=Lua/BHZDebug-server.log reason=world_load
+ts=32001 [BHZCore/Environment] schemaVersion=3 pz=42.20.2 bhz=2.2.7 side=server
+ts=32002 [BHZCore/Sandbox] BHZ BaseDamage=18 VehicleBaseDamage=15 DamageMode=1
+ts=32003 [BHZCore/ZombieLore] Toughness=2 Speed=2
+ts=32004 [BHZCore/Mods] count=1 activeMods=[BarricadesHurtZombies]
+ts=32005 [BHZCore/Config] schemaVersion=3 configRevision=1 side=server base=18.00 mode=1
+ts=32006 [BHZCore/Events] schemaVersion=3 registered onWorldSound=true onTick=true onClientCommand=true
+ts=32010 [BHZCore/Authority] STRUCTURE_SIGNAL schemaVersion=3 runtimeId=server-rpc-reject-transient worldId=world-rpc-reject-transient signalId=world-rpc-reject-transient:structure:1 side=server family=client_direct decision=skip_client_mirror reason=delegated_client_direct correlationKey=70|300,400,0 ownerPresent=true
+ts=32011 [BHZCore/MP] RPC_REJECT schemaVersion=3 runtimeId=server-rpc-reject-transient worldId=world-rpc-reject-transient reason=zombie_not_found hitId=world-rpc-client:structure:1 clientHitSeq=1 routeSeq=nil player=p1 zombie=70 severity=DEBUG
+BHZDebug sessionEnd schemaVersion=3 ts=32020 runtimeId=server-rpc-reject-transient worldId=world-rpc-reject-transient reason=main_menu

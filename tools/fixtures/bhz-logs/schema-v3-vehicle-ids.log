@@ -1,0 +1,17 @@
+BHZDebug sessionStart schemaVersion=3 ts=10000 sessionId=session-vehicle runtimeId=sp-vehicle worldId=world-vehicle segment=1 configRevision=1 version=2.2.7 pz=42.20.2 role=sp side=sp logLevel=5 file=Lua/BHZDebug-sp.log reason=world_load
+ts=10001 [BHZCore/Environment] schemaVersion=3 pz=42.20.2 bhz=2.2.7 side=sp isClient=false isServer=false debugFile=Lua/BHZDebug-sp.log
+ts=10002 [BHZCore/Sandbox] BHZ BaseDamage=18 VehicleBaseDamage=15 DamageMode=1
+ts=10003 [BHZCore/ZombieLore] Toughness=2 Speed=2
+ts=10004 [BHZCore/Mods] count=1 activeMods=[BarricadesHurtZombies]
+ts=10005 [BHZCore/Config] schemaVersion=3 configRevision=1 side=sp base=18.00 vehicleBase=15.00 mode=1
+ts=10006 [BHZCore/Events] schemaVersion=3 registered onLoad=true onWorldSound=true onZombieUpdate=true onTick=true onClientCommand=true onServerCommand=true
+ts=10009 [BHZCore/Vehicle] VEHICLE_MARKER_QUEUED schemaVersion=3 runtimeId=sp-vehicle worldId=world-vehicle hitId=world-vehicle:vehicle:1 signalId=world-vehicle:vehicle:1 side=sp zombie=50 vehicle=[BaseVehicle id=1] part=DoorFrontLeft markerTick=10 lastSoundTick=nil action=await_world_sound severity=DEBUG
+ts=10010 [BHZCore/Vehicle] VEHICLE_MARKER_HIT schemaVersion=3 runtimeId=sp-vehicle worldId=world-vehicle hitId=world-vehicle:vehicle:1 signalId=world-vehicle:vehicle:1 side=sp zombie=50 signal=AnimSetMarker+WorldSound vehicle=[BaseVehicle id=1] part=DoorFrontLeft metric=part value=100->97 delta=3 marker=BumpFallType:BHZVehicleHit markerTick=10 soundTick=10 lagTicks=0 action=apply severity=DEBUG
+ts=10011 [BHZCore/Damage] HIT_APPLY schemaVersion=3 runtimeId=sp-vehicle worldId=world-vehicle hitId=world-vehicle:vehicle:1 signalId=world-vehicle:vehicle:1 side=sp zombie=50 eventCount=1 eventCountModel=vehicle_marker
+ts=10012 [BHZCore/Damage] HEALTH_VERIFY schemaVersion=3 runtimeId=sp-vehicle worldId=world-vehicle hitId=world-vehicle:vehicle:1 zombie=50 checkpoint=next_tick expected=1.85 observed=1.85 status=matched
+ts=10072 [BHZCore/Damage] HEALTH_VERIFY schemaVersion=3 runtimeId=sp-vehicle worldId=world-vehicle hitId=world-vehicle:vehicle:1 zombie=50 checkpoint=retention expected=1.85 observed=1.85 status=matched
+ts=10110 [BHZCore/Vehicle] VEHICLE_MARKER_HIT schemaVersion=3 runtimeId=sp-vehicle worldId=world-vehicle hitId=world-vehicle:vehicle:2 signalId=world-vehicle:vehicle:2 side=sp zombie=50 signal=AnimSetMarker+WorldSound vehicle=[BaseVehicle id=1] part=DoorFrontLeft metric=part value=97->94 delta=3 marker=BumpFallType:BHZVehicleHit markerTick=20 soundTick=20 lagTicks=0 action=apply severity=DEBUG
+ts=10111 [BHZCore/Damage] HIT_APPLY schemaVersion=3 runtimeId=sp-vehicle worldId=world-vehicle hitId=world-vehicle:vehicle:2 signalId=world-vehicle:vehicle:2 side=sp zombie=50 eventCount=1 eventCountModel=vehicle_marker
+ts=10112 [BHZCore/Damage] HEALTH_VERIFY schemaVersion=3 runtimeId=sp-vehicle worldId=world-vehicle hitId=world-vehicle:vehicle:2 zombie=50 checkpoint=next_tick expected=1.70 observed=1.70 status=matched
+ts=10172 [BHZCore/Damage] HEALTH_VERIFY schemaVersion=3 runtimeId=sp-vehicle worldId=world-vehicle hitId=world-vehicle:vehicle:2 zombie=50 checkpoint=retention expected=1.70 observed=1.70 status=matched
+BHZDebug sessionEnd schemaVersion=3 ts=10180 runtimeId=sp-vehicle worldId=world-vehicle reason=main_menu

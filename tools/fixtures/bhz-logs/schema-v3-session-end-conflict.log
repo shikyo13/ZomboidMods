@@ -1,0 +1,2 @@
+BHZDebug continuation schemaVersion=3 ts=6172 sessionId=session-rotation runtimeId=sp-rotation worldId=world-rotation segment=3 file=Lua/BHZDebug-sp-part3.log
+BHZDebug sessionEnd schemaVersion=3 ts=6173 runtimeId=sp-rotation worldId=world-rotation reason=disconnect

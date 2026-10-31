@@ -1,0 +1,12 @@
+BHZDebug sessionStart schemaVersion=3 ts=37000 sessionId=session-loglevel-low runtimeId=sp-loglevel-low worldId=world-loglevel-low segment=1 configRevision=1 version=2.2.7 pz=42.20_ffe7a8a4b1 role=sp side=sp logLevel=4 file=Lua/BHZDebug-sp.log reason=world_load
+ts=37001 [BHZCore/Environment] schemaVersion=3 pz=42.20_ffe7a8a4b1 bhz=2.2.7 side=sp
+ts=37002 [BHZCore/Sandbox] BHZ BaseDamage=18 VehicleBaseDamage=15 DamageMode=1
+ts=37003 [BHZCore/ZombieLore] Toughness=2 Speed=2
+ts=37004 [BHZCore/Mods] count=1 activeMods=[BarricadesHurtZombies]
+ts=37005 [BHZCore/Config] schemaVersion=3 configRevision=1 side=sp base=18.00 vehicleBase=15.00 mode=1
+ts=37006 [BHZCore/Events] schemaVersion=3 registered onLoad=true onWorldSound=true onZombieUpdate=true onTick=true onClientCommand=true onServerCommand=true onMainMenuEnter=true onPostSave=true onServerFinishSaving=true onDisconnect=true
+ts=37010 [BHZCore/Authority] STRUCTURE_SIGNAL schemaVersion=3 runtimeId=sp-loglevel-low worldId=world-loglevel-low signalId=world-loglevel-low:structure:1 side=sp family=client_direct decision=apply_local reason=singleplayer correlationKey=97|100,200,0 ownerPresent=false
+ts=37011 [BHZCore/Damage] HIT_APPLY schemaVersion=3 runtimeId=sp-loglevel-low worldId=world-loglevel-low hitId=world-loglevel-low:structure:1 signalId=world-loglevel-low:structure:1 side=sp zombie=97 eventCount=1 eventCountModel=per_callback
+ts=37012 [BHZCore/Damage] HEALTH_VERIFY schemaVersion=3 runtimeId=sp-loglevel-low worldId=world-loglevel-low hitId=world-loglevel-low:structure:1 zombie=97 checkpoint=next_tick expected=1.82 observed=1.82 status=matched
+ts=37072 [BHZCore/Damage] HEALTH_VERIFY schemaVersion=3 runtimeId=sp-loglevel-low worldId=world-loglevel-low hitId=world-loglevel-low:structure:1 zombie=97 checkpoint=retention expected=1.82 observed=1.82 status=matched
+BHZDebug sessionEnd schemaVersion=3 ts=37080 runtimeId=sp-loglevel-low worldId=world-loglevel-low reason=main_menu

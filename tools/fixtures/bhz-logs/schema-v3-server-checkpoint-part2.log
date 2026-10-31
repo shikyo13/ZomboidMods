@@ -1,0 +1,8 @@
+BHZDebug continuation schemaVersion=3 ts=30004 sessionId=session-server-checkpoint runtimeId=server-checkpoint worldId=world-server-checkpoint segment=2 file=Lua/BHZDebug-server-part2.log
+ts=30004 [BHZCore/Mods] count=1 activeMods=[BarricadesHurtZombies]
+ts=30005 [BHZCore/Config] schemaVersion=3 configRevision=1 side=server base=18.00 mode=1
+ts=30006 [BHZCore/Events] schemaVersion=3 registered onWorldSound=true onTick=true onServerFinishSaving=true
+ts=30010 [BHZCore/Damage] HIT_APPLY schemaVersion=3 runtimeId=server-checkpoint worldId=world-server-checkpoint hitId=world-server-checkpoint:structure:1 signalId=world-server-checkpoint:structure:1 side=server zombie=92 eventCount=1 eventCountModel=per_callback
+ts=30011 [BHZCore/Damage] HEALTH_VERIFY schemaVersion=3 runtimeId=server-checkpoint worldId=world-server-checkpoint hitId=world-server-checkpoint:structure:1 zombie=92 checkpoint=next_tick expected=1.82 observed=1.82 status=matched
+ts=30071 [BHZCore/Damage] HEALTH_VERIFY schemaVersion=3 runtimeId=server-checkpoint worldId=world-server-checkpoint hitId=world-server-checkpoint:structure:1 zombie=92 checkpoint=retention expected=1.82 observed=1.82 status=matched
+BHZDebug sessionCheckpoint schemaVersion=3 ts=30080 runtimeId=server-checkpoint worldId=world-server-checkpoint reason=server_finish_saving

@@ -1,0 +1,7 @@
+BHZDebug sessionStart ts=2000 version=2.2.5 pz=42.20.2 side=server logLevel=5 file=Lua/BHZDebug.log
+Format: ts=<getTimestampMs> [BHZCore/<category>] <message>
+ts=2100 [BHZCore/Thump] CALC thump side=client zombie=6743 event=WorldSoundZombieThump hp=2.678 hpAfter=2.628 damage=0.0500 target=[IsoWindow sprite=fixtures_windows_01_25 pos=10772,10267,0]
+ts=2101 [BHZCore/MP] RPC_SEND side=client zombie=6743 targetHp=2.628 dmg=0.0500 src=thump
+ts=2112 [BHZCore/MP] RPC_APPLY zombie=6743 hpNow=2.678 targetHp=2.628 dmg=0.0500 src=thump
+ts=2118 [BHZCore/Thump] CALC thump side=server zombie=6743 event=WorldSoundServerThumpPacket hp=2.628 hpAfter=2.578 damage=0.0500 target=[IsoWindow sprite=fixtures_windows_01_25 pos=10772,10267,0]
+ts=2120 [BHZCore/MP] SERVER_ROUTE_SEND zombie=6743 seq=1 dmg=0.0500 src=thump

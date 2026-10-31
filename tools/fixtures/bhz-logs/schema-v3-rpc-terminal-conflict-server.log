@@ -1,0 +1,13 @@
+BHZDebug sessionStart schemaVersion=3 ts=34000 sessionId=session-rpc-conflict runtimeId=server-rpc-conflict worldId=world-rpc-conflict segment=1 configRevision=1 version=2.2.7 pz=42.20.2 role=server side=server logLevel=5 file=Lua/BHZDebug-server.log reason=world_load
+ts=34001 [BHZCore/Environment] schemaVersion=3 pz=42.20.2 bhz=2.2.7 side=server
+ts=34002 [BHZCore/Sandbox] BHZ BaseDamage=18 VehicleBaseDamage=15 DamageMode=1
+ts=34003 [BHZCore/ZombieLore] Toughness=2 Speed=2
+ts=34004 [BHZCore/Mods] count=1 activeMods=[BarricadesHurtZombies]
+ts=34005 [BHZCore/Config] schemaVersion=3 configRevision=1 side=server base=18.00 mode=1
+ts=34006 [BHZCore/Events] schemaVersion=3 registered onWorldSound=true onTick=true onClientCommand=true
+ts=34010 [BHZCore/Authority] STRUCTURE_SIGNAL schemaVersion=3 runtimeId=server-rpc-conflict worldId=world-rpc-conflict signalId=world-rpc-conflict:structure:1 side=server family=client_direct decision=skip_client_mirror reason=delegated_client_direct correlationKey=70|300,400,0 ownerPresent=true
+ts=34011 [BHZCore/MP] RPC_APPLY schemaVersion=3 runtimeId=server-rpc-conflict worldId=world-rpc-conflict hitId=world-rpc-client:structure:1 clientHitSeq=1 routeSeq=nil player=p1 zombie=70 hpNow=2.000 targetHp=1.820 dmg=0.180 src=thump severity=DEBUG
+ts=34012 [BHZCore/MP] RPC_REJECT schemaVersion=3 runtimeId=server-rpc-conflict worldId=world-rpc-conflict reason=zombie_not_found hitId=world-rpc-client:structure:1 clientHitSeq=1 routeSeq=nil player=p1 zombie=70 severity=DEBUG
+ts=34013 [BHZCore/MP] RPC_APPLY schemaVersion=3 runtimeId=server-rpc-conflict worldId=world-rpc-conflict hitId=world-rpc-client:structure:1 clientHitSeq=1 routeSeq=nil player=p1 zombie=70 hpNow=1.820 targetHp=1.820 dmg=0.180 src=thump severity=DEBUG
+ts=34014 [BHZCore/MP] RPC_REJECT schemaVersion=3 runtimeId=server-rpc-conflict worldId=world-rpc-conflict reason=server_owned hitId=world-rpc-client:structure:1 clientHitSeq=1 routeSeq=nil player=p1 zombie=70 severity=DEBUG
+BHZDebug sessionEnd schemaVersion=3 ts=34020 runtimeId=server-rpc-conflict worldId=world-rpc-conflict reason=main_menu

@@ -1,0 +1,12 @@
+# Blank issues let people skip every required field in the bug template. Issue #12
+# arrived as screenshots of Steam comments with no version, settings, or logs, which
+# is exactly what the template exists to prevent. Force the template.
+blank_issues_enabled: false
+
+contact_links:
+  - name: Balance feedback, "too much damage", "too little damage"
+    url: https://steamcommunity.com/sharedfiles/filedetails/discussions/3402208866
+    about: Damage numbers are a settings and balance conversation, not a bug. Take it to the Workshop discussions, where there is a poll on the default.
+  - name: How to collect BHZ logs
+    url: https://github.com/shikyo13/ZomboidMods/blob/master/BarricadesHurtZombiesB42/TESTING.md
+    about: A report without fresh role-specific logs cannot be acted on. This explains which files to attach and where they are.

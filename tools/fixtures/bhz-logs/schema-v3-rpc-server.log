@@ -1,0 +1,13 @@
+BHZDebug sessionStart schemaVersion=3 ts=100 sessionId=session-rpc-server runtimeId=server-rpc worldId=world-rpc-server segment=1 configRevision=1 version=2.2.7 pz=42.20.2 role=server side=server logLevel=5 file=Lua/BHZDebug-server.log reason=world_load
+ts=101 [BHZCore/Environment] schemaVersion=3 pz=42.20.2 bhz=2.2.7 side=server
+ts=102 [BHZCore/Sandbox] BHZ BaseDamage=18 VehicleBaseDamage=15 DamageMode=1
+ts=103 [BHZCore/ZombieLore] Toughness=2 Speed=2
+ts=104 [BHZCore/Mods] count=1 activeMods=[BarricadesHurtZombies]
+ts=105 [BHZCore/Config] schemaVersion=3 configRevision=1 side=server base=18.00 mode=1
+ts=106 [BHZCore/Events] schemaVersion=3 registered onWorldSound=true onTick=true onServerCommand=true
+ts=110 [BHZCore/Authority] STRUCTURE_SIGNAL schemaVersion=3 runtimeId=server-rpc worldId=world-rpc-server signalId=world-rpc-server:structure:9 side=server family=client_direct decision=skip_client_mirror reason=delegated_client_direct correlationKey=70|300,400,0 ownerPresent=true
+ts=111 [BHZCore/MP] RPC_APPLY schemaVersion=3 runtimeId=server-rpc worldId=world-rpc-server hitId=world-rpc-client:structure:1 clientHitSeq=1 player=p1 zombie=70 hpNow=2.0 targetHp=1.82 dmg=0.18 src=thump
+ts=112 [BHZCore/Damage] HIT_APPLY schemaVersion=3 runtimeId=server-rpc worldId=world-rpc-server hitId=world-rpc-client:structure:1 signalId=world-rpc-client:structure:1 side=server zombie=70 eventCount=1 eventCountModel=per_callback
+ts=113 [BHZCore/Damage] HEALTH_VERIFY schemaVersion=3 runtimeId=server-rpc worldId=world-rpc-server hitId=world-rpc-client:structure:1 zombie=70 checkpoint=next_tick expected=1.82 observed=1.82 status=matched
+ts=173 [BHZCore/Damage] HEALTH_VERIFY schemaVersion=3 runtimeId=server-rpc worldId=world-rpc-server hitId=world-rpc-client:structure:1 zombie=70 checkpoint=retention expected=1.82 observed=1.82 status=matched
+BHZDebug sessionEnd schemaVersion=3 ts=180 runtimeId=server-rpc worldId=world-rpc-server reason=main_menu

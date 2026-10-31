@@ -1,0 +1,13 @@
+BHZDebug sessionStart schemaVersion=3 ts=20000 sessionId=session-rpc-client runtimeId=client-rpc worldId=world-rpc-client segment=1 configRevision=1 version=2.2.7 pz=42.20.2 role=client side=client logLevel=5 file=Lua/BHZDebug-client.log reason=world_load
+ts=20001 [BHZCore/Environment] schemaVersion=3 pz=42.20.2 bhz=2.2.7 side=client
+ts=20002 [BHZCore/Sandbox] BHZ BaseDamage=18 VehicleBaseDamage=15 DamageMode=1
+ts=20003 [BHZCore/ZombieLore] Toughness=2 Speed=2
+ts=20004 [BHZCore/Mods] count=1 activeMods=[BarricadesHurtZombies]
+ts=20005 [BHZCore/Config] schemaVersion=3 configRevision=1 side=client base=18.00 mode=1
+ts=20006 [BHZCore/Events] schemaVersion=3 registered onWorldSound=true onTick=true onClientCommand=true
+ts=20010 [BHZCore/Authority] STRUCTURE_SIGNAL schemaVersion=3 runtimeId=client-rpc worldId=world-rpc-client signalId=world-rpc-client:structure:1 side=client family=client_direct decision=apply_local reason=owning_client_direct correlationKey=70|300,400,0 ownerPresent=true
+ts=20011 [BHZCore/Damage] HIT_APPLY schemaVersion=3 runtimeId=client-rpc worldId=world-rpc-client hitId=world-rpc-client:structure:1 signalId=world-rpc-client:structure:1 side=client zombie=70 eventCount=1 eventCountModel=per_callback
+ts=20012 [BHZCore/MP] RPC_SEND schemaVersion=3 runtimeId=client-rpc worldId=world-rpc-client hitId=world-rpc-client:structure:1 clientHitSeq=1 side=client zombie=70 targetHp=1.82 dmg=0.18 src=thump
+ts=20013 [BHZCore/Damage] HEALTH_VERIFY schemaVersion=3 runtimeId=client-rpc worldId=world-rpc-client hitId=world-rpc-client:structure:1 zombie=70 checkpoint=next_tick expected=1.82 observed=1.82 status=matched
+ts=20073 [BHZCore/Damage] HEALTH_VERIFY schemaVersion=3 runtimeId=client-rpc worldId=world-rpc-client hitId=world-rpc-client:structure:1 zombie=70 checkpoint=retention expected=1.82 observed=1.82 status=matched
+BHZDebug sessionEnd schemaVersion=3 ts=20080 runtimeId=client-rpc worldId=world-rpc-client reason=disconnect

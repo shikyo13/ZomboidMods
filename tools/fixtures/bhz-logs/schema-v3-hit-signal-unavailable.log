@@ -1,0 +1,13 @@
+BHZDebug sessionStart schemaVersion=3 ts=42000 sessionId=session-hit-signal runtimeId=sp-hit-signal worldId=world-hit-signal segment=1 configRevision=1 version=2.2.7 pz=42.20.2 role=sp side=sp logLevel=5 file=Lua/BHZDebug-sp.log reason=world_load
+ts=42001 [BHZCore/Environment] schemaVersion=3 pz=42.20.2 bhz=2.2.7 side=sp
+ts=42002 [BHZCore/Sandbox] BHZ BaseDamage=18 VehicleBaseDamage=15 DamageMode=1
+ts=42003 [BHZCore/ZombieLore] Toughness=2 Speed=2
+ts=42004 [BHZCore/Mods] count=1 activeMods=[BarricadesHurtZombies]
+ts=42005 [BHZCore/Config] schemaVersion=3 configRevision=1 side=sp base=18.00 vehicleBase=15.00 mode=1
+ts=42006 [BHZCore/Events] schemaVersion=3 registered onLoad=true onWorldSound=true onZombieUpdate=true onTick=true
+ts=42010 [BHZCore/Authority] STRUCTURE_SIGNAL schemaVersion=3 runtimeId=sp-hit-signal worldId=world-hit-signal signalId=world-hit-signal:structure:1 side=sp family=client_direct decision=apply_local reason=singleplayer correlationKey=102|100,200,0 ownerPresent=false
+ts=42011 [BHZCore/Damage] HIT_APPLY schemaVersion=3 runtimeId=sp-hit-signal worldId=world-hit-signal hitId=world-hit-signal:structure:1 signalId=world-hit-signal:structure:1 side=sp zombie=102 eventCount=1 eventCountModel=per_callback
+ts=42012 [BHZCore/Damage] HEALTH_VERIFY schemaVersion=3 runtimeId=sp-hit-signal worldId=world-hit-signal hitId=world-hit-signal:structure:1 zombie=102 checkpoint=next_tick expected=1.82 observed=1.82 status=matched
+ts=42072 [BHZCore/Damage] HEALTH_VERIFY schemaVersion=3 runtimeId=sp-hit-signal worldId=world-hit-signal hitId=world-hit-signal:structure:1 zombie=102 checkpoint=retention expected=1.82 observed=1.82 status=matched
+ts=42075 [BHZCore/HitSignal] HIT_SIGNAL_UNAVAILABLE schemaVersion=3 runtimeId=sp-hit-signal worldId=world-hit-signal src=vehicle_marker status=missing_marker_api action=skip_damage severity=WARN
+BHZDebug sessionEnd schemaVersion=3 ts=42080 runtimeId=sp-hit-signal worldId=world-hit-signal reason=main_menu

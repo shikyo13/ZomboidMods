@@ -1,0 +1,10 @@
+BHZDebug continuation schemaVersion=3 ts=6005 sessionId=session-rotation runtimeId=sp-rotation worldId=world-rotation segment=2 file=Lua/BHZDebug-sp-part2.log
+ts=6005 [BHZCore/Mods] count=1 activeMods=[BarricadesHurtZombies]
+ts=6006 [BHZCore/Config] schemaVersion=3 configRevision=1 side=sp base=18.00 vehicleBase=15.00 mode=1
+ts=6007 [BHZCore/Events] schemaVersion=3 registered onLoad=true onWorldSound=true onZombieUpdate=true onTick=true onClientCommand=true onServerCommand=true onMainMenuEnter=true onPostSave=true onServerFinishSaving=true onDisconnect=true
+ts=6100 [BHZCore/Authority] STRUCTURE_SIGNAL schemaVersion=3 runtimeId=sp-rotation worldId=world-rotation signalId=world-rotation:structure:1 side=sp family=client_direct decision=apply_local reason=singleplayer correlationKey=42|100,200,0 ownerPresent=false
+ts=6101 [BHZCore/Damage] HIT_APPLY schemaVersion=3 runtimeId=sp-rotation worldId=world-rotation hitId=world-rotation:structure:1 signalId=world-rotation:structure:1 side=sp zombie=42 eventCount=1 eventCountModel=per_callback hpBefore=2.0000 requestedDamage=0.1800 requestedTargetHp=1.8200 hpReadback=1.8200 actualRemoved=0.1800 killed=false
+ts=6102 [BHZCore/Damage] HEALTH_VERIFY schemaVersion=3 runtimeId=sp-rotation worldId=world-rotation hitId=world-rotation:structure:1 zombie=42 checkpoint=next_tick expected=1.82 observed=1.82 status=matched
+ts=6162 [BHZCore/Damage] HEALTH_VERIFY schemaVersion=3 runtimeId=sp-rotation worldId=world-rotation hitId=world-rotation:structure:1 zombie=42 checkpoint=retention expected=1.82 observed=1.82 status=matched
+BHZDebug sessionEnd schemaVersion=3 ts=6170 runtimeId=sp-rotation worldId=world-rotation reason=main_menu
+BHZDebug sessionEnd schemaVersion=3 ts=6171 runtimeId=sp-rotation worldId=world-rotation reason=main_menu

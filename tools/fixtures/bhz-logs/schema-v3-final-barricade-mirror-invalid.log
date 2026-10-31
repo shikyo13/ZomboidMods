@@ -1,0 +1,13 @@
+BHZDebug sessionStart schemaVersion=3 ts=51000 sessionId=session-mirror-invalid runtimeId=server-mirror-invalid worldId=world-mirror-invalid segment=1 configRevision=1 version=2.2.7 pz=42.20.2 role=server side=server logLevel=5 file=Lua/BHZDebug-server.log reason=world_load
+ts=51001 [BHZCore/Environment] schemaVersion=3 pz=42.20.2 bhz=2.2.7 side=server
+ts=51002 [BHZCore/Sandbox] BHZ BaseDamage=18 VehicleBaseDamage=15 DamageMode=1
+ts=51003 [BHZCore/ZombieLore] Toughness=2 Speed=2
+ts=51004 [BHZCore/Mods] count=1 activeMods=[BarricadesHurtZombies]
+ts=51005 [BHZCore/Config] schemaVersion=3 configRevision=1 side=server base=18.00 vehicleBase=15.00 mode=1
+ts=51006 [BHZCore/Events] schemaVersion=3 registered onLoad=true onWorldSound=true onZombieUpdate=true onTick=true onClientCommand=true onServerFinishSaving=true
+ts=51010 [BHZCore/Damage] HIT_APPLY schemaVersion=3 runtimeId=server-mirror-invalid worldId=world-mirror-invalid hitId=world-mirror-invalid:structure:1 signalId=world-mirror-invalid:structure:1 side=server zombie=121 eventCount=1 eventCountModel=per_callback
+ts=51011 [BHZCore/Damage] HEALTH_VERIFY schemaVersion=3 runtimeId=server-mirror-invalid worldId=world-mirror-invalid hitId=world-mirror-invalid:structure:1 zombie=121 checkpoint=next_tick expected=1.82 observed=1.82 status=matched
+ts=51071 [BHZCore/Damage] HEALTH_VERIFY schemaVersion=3 runtimeId=server-mirror-invalid worldId=world-mirror-invalid hitId=world-mirror-invalid:structure:1 zombie=121 checkpoint=retention expected=1.82 observed=1.82 status=matched
+ts=51072 [BHZCore/Authority] CLIENT_DIRECT_MIRROR_SUPPRESSED schemaVersion=3 runtimeId=server-mirror-invalid worldId=world-mirror-invalid hitId=world-mirror-invalid:structure:2 clientHitSeq=2 rpcSignalId=world-client:structure:2 mirrorSignalId=world-mirror-invalid:structure:2 key=world-mirror-invalid:clientDirectMirror:122:701:800:0 zombie=122 sound=701,800,0 targetType=IsoBarricade acceptedTick=20 currentTick=21 ageTicks=1 ageMs=5 action=skip_world_sound severity=DEBUG
+ts=51073 [BHZCore/Authority] CLIENT_DIRECT_MIRROR_SUPPRESSED schemaVersion=3 runtimeId=server-mirror-invalid worldId=world-mirror-invalid hitId=world-mirror-invalid:structure:2 clientHitSeq=2 rpcSignalId=world-client:structure:2 mirrorSignalId=world-mirror-invalid:structure:3 key=world-mirror-invalid:clientDirectMirror:122:701:800:0 zombie=122 sound=701,800,0 targetType=IsoBarricade acceptedTick=20 currentTick=22 ageTicks=2 ageMs=10 action=skip_world_sound severity=DEBUG
+BHZDebug sessionEnd schemaVersion=3 ts=51080 runtimeId=server-mirror-invalid worldId=world-mirror-invalid reason=main_menu

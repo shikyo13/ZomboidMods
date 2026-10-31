@@ -1,0 +1,15 @@
+BHZDebug sessionStart schemaVersion=3 ts=41000 sessionId=session-listen-pair runtimeId=listen-pair worldId=world-listen-pair segment=1 configRevision=1 version=2.2.7 pz=42.20.2 role=listen side=listen logLevel=5 file=Lua/BHZDebug-listen.log reason=world_load
+ts=41001 [BHZCore/Environment] schemaVersion=3 pz=42.20.2 bhz=2.2.7 side=listen
+ts=41002 [BHZCore/Sandbox] BHZ BaseDamage=18 VehicleBaseDamage=15 DamageMode=1
+ts=41003 [BHZCore/ZombieLore] Toughness=2 Speed=2
+ts=41004 [BHZCore/Mods] count=1 activeMods=[BarricadesHurtZombies]
+ts=41005 [BHZCore/Config] schemaVersion=3 configRevision=1 side=listen base=18.00 vehicleBase=15.00 mode=1
+ts=41006 [BHZCore/Events] schemaVersion=3 registered onLoad=true onWorldSound=true onZombieUpdate=true onTick=true onClientCommand=true onServerCommand=true onMainMenuEnter=true onPostSave=true onServerFinishSaving=true onDisconnect=true
+ts=41010 [BHZCore/Authority] STRUCTURE_SIGNAL schemaVersion=3 runtimeId=listen-pair worldId=world-listen-pair signalId=world-listen-pair:structure:1 side=listen family=server_routed decision=await_pair reason=delegated_thumpable_pair_first correlationKey=101|500,600,0 ownerPresent=true
+ts=41011 [BHZCore/Authority] THUMPABLE_PAIR_WAIT schemaVersion=3 runtimeId=listen-pair worldId=world-listen-pair pairId=world-listen-pair:structure:1 firstSignalId=world-listen-pair:structure:1 correlationKey=world-listen-pair:thumpablePair:101:500:600:0 structureCorrelationKey=101:500:600:0:IsoThumpable firstTick=10 action=await_pair severity=DEBUG
+ts=41020 [BHZCore/Authority] THUMPABLE_PAIR_MATCH schemaVersion=3 runtimeId=listen-pair worldId=world-listen-pair hitId=world-listen-pair:structure:1 pairId=world-listen-pair:structure:1 firstSignalId=world-listen-pair:structure:1 secondSignalId=world-listen-pair:structure:2 correlationKey=world-listen-pair:thumpablePair:101:500:600:0 structureCorrelationKey=101:500:600:0:IsoThumpable firstTick=10 secondTick=12 ageTicks=2 ageMs=10 action=accept_pair severity=DEBUG
+ts=41021 [BHZCore/Authority] STRUCTURE_SIGNAL schemaVersion=3 runtimeId=listen-pair worldId=world-listen-pair signalId=world-listen-pair:structure:2 side=listen family=server_routed decision=apply_local reason=delegated_thumpable_pair_complete correlationKey=101|500,600,0 ownerPresent=true
+ts=41022 [BHZCore/Damage] HIT_APPLY schemaVersion=3 runtimeId=listen-pair worldId=world-listen-pair hitId=world-listen-pair:structure:1 signalId=world-listen-pair:structure:2 side=listen zombie=101 eventCount=1 eventCountModel=per_callback
+ts=41023 [BHZCore/Damage] HEALTH_VERIFY schemaVersion=3 runtimeId=listen-pair worldId=world-listen-pair hitId=world-listen-pair:structure:1 zombie=101 checkpoint=next_tick expected=1.82 observed=1.82 status=matched
+ts=41083 [BHZCore/Damage] HEALTH_VERIFY schemaVersion=3 runtimeId=listen-pair worldId=world-listen-pair hitId=world-listen-pair:structure:1 zombie=101 checkpoint=retention expected=1.82 observed=1.82 status=matched
+BHZDebug sessionEnd schemaVersion=3 ts=41090 runtimeId=listen-pair worldId=world-listen-pair reason=main_menu

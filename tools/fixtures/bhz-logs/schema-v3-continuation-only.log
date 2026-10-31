@@ -1,0 +1,2 @@
+BHZDebug continuation schemaVersion=3 ts=23000 sessionId=session-orphan runtimeId=sp-orphan worldId=world-orphan segment=2 file=Lua/BHZDebug-sp-part2.log
+ts=23001 [BHZCore/Damage] HEALTH_VERIFY schemaVersion=3 runtimeId=sp-orphan worldId=world-orphan hitId=world-orphan:structure:1 zombie=73 checkpoint=retention expected=1.82 observed=1.82 status=matched

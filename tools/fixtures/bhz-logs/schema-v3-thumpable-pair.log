@@ -1,0 +1,31 @@
+BHZDebug sessionStart schemaVersion=3 ts=24000 sessionId=session-pair-server runtimeId=server-pair worldId=world-pair-server segment=1 configRevision=1 version=2.2.7 pz=42.20.2 role=server side=server logLevel=5 file=Lua/BHZDebug-server.log reason=world_load
+ts=24001 [BHZCore/Environment] schemaVersion=3 pz=42.20.2 bhz=2.2.7 side=server
+ts=24002 [BHZCore/Sandbox] BHZ BaseDamage=18 VehicleBaseDamage=15 DamageMode=1
+ts=24003 [BHZCore/ZombieLore] Toughness=2 Speed=2
+ts=24004 [BHZCore/Mods] count=1 activeMods=[BarricadesHurtZombies]
+ts=24005 [BHZCore/Config] schemaVersion=3 configRevision=1 side=server base=18.00 mode=1
+ts=24006 [BHZCore/Events] schemaVersion=3 registered onWorldSound=true onTick=true onServerCommand=true
+ts=24010 [BHZCore/Authority] STRUCTURE_SIGNAL schemaVersion=3 runtimeId=server-pair worldId=world-pair-server signalId=world-pair-server:structure:1 side=server family=server_routed decision=await_pair reason=delegated_thumpable_pair_first correlationKey=80|500,600,0 ownerPresent=true
+ts=24011 [BHZCore/Authority] THUMPABLE_PAIR_WAIT schemaVersion=3 runtimeId=server-pair worldId=world-pair-server pairId=world-pair-server:structure:1 firstSignalId=world-pair-server:structure:1 correlationKey=world-pair-server:thumpablePair:80:500:600:0 structureCorrelationKey=80:500:600:0:IsoThumpable firstTick=10 action=await_pair severity=DEBUG
+ts=24020 [BHZCore/Authority] THUMPABLE_PAIR_MATCH schemaVersion=3 runtimeId=server-pair worldId=world-pair-server hitId=world-pair-server:structure:1 pairId=world-pair-server:structure:1 firstSignalId=world-pair-server:structure:1 secondSignalId=world-pair-server:structure:2 correlationKey=world-pair-server:thumpablePair:80:500:600:0 structureCorrelationKey=80:500:600:0:IsoThumpable firstTick=10 secondTick=12 ageTicks=2 ageMs=10 action=accept_pair severity=DEBUG
+ts=24021 [BHZCore/Authority] STRUCTURE_SIGNAL schemaVersion=3 runtimeId=server-pair worldId=world-pair-server signalId=world-pair-server:structure:2 side=server family=server_routed decision=route_owner reason=delegated_thumpable_pair_complete correlationKey=80|500,600,0 ownerPresent=true
+ts=24022 [BHZCore/MP] SERVER_ROUTE_SEND schemaVersion=3 runtimeId=server-pair worldId=world-pair-server hitId=world-pair-server:structure:1 zombie=80 seq=1 dmg=0.18 ownerPlayer=p1 src=thump
+BHZDebug sessionStart schemaVersion=3 ts=25000 sessionId=session-pair-client runtimeId=client-pair worldId=world-pair-client segment=1 configRevision=1 version=2.2.7 pz=42.20.2 role=client side=client logLevel=5 file=Lua/BHZDebug-client.log reason=world_load
+ts=25001 [BHZCore/Environment] schemaVersion=3 pz=42.20.2 bhz=2.2.7 side=client
+ts=25002 [BHZCore/Sandbox] BHZ BaseDamage=18 VehicleBaseDamage=15 DamageMode=1
+ts=25003 [BHZCore/ZombieLore] Toughness=2 Speed=2
+ts=25004 [BHZCore/Mods] count=1 activeMods=[BarricadesHurtZombies]
+ts=25005 [BHZCore/Config] schemaVersion=3 configRevision=1 side=client base=18.00 mode=1
+ts=25006 [BHZCore/Events] schemaVersion=3 registered onWorldSound=true onTick=true onClientCommand=true
+ts=25010 [BHZCore/Authority] STRUCTURE_SIGNAL schemaVersion=3 runtimeId=client-pair worldId=world-pair-client signalId=world-pair-client:structure:1 side=client family=server_routed decision=await_server reason=await_server correlationKey=80|500,600,0 ownerPresent=true
+ts=25011 [BHZCore/MP] SERVER_ROUTE_APPLY schemaVersion=3 runtimeId=client-pair worldId=world-pair-client hitId=world-pair-server:structure:1 zombie=80 seq=1 dmg=0.18
+ts=25012 [BHZCore/Damage] HIT_APPLY schemaVersion=3 runtimeId=client-pair worldId=world-pair-client hitId=world-pair-server:structure:1 signalId=world-pair-server:structure:1 side=client zombie=80 eventCount=1 eventCountModel=per_callback
+ts=25013 [BHZCore/MP] RPC_SEND schemaVersion=3 runtimeId=client-pair worldId=world-pair-client hitId=world-pair-server:structure:1 clientHitSeq=1 routeSeq=1 side=client zombie=80 targetHp=1.82 dmg=0.18 src=thump
+ts=25014 [BHZCore/Damage] HEALTH_VERIFY schemaVersion=3 runtimeId=client-pair worldId=world-pair-client hitId=world-pair-server:structure:1 zombie=80 checkpoint=next_tick expected=1.82 observed=1.82 status=matched
+ts=25074 [BHZCore/Damage] HEALTH_VERIFY schemaVersion=3 runtimeId=client-pair worldId=world-pair-client hitId=world-pair-server:structure:1 zombie=80 checkpoint=retention expected=1.82 observed=1.82 status=matched
+ts=24030 [BHZCore/MP] RPC_APPLY schemaVersion=3 runtimeId=server-pair worldId=world-pair-server hitId=world-pair-server:structure:1 clientHitSeq=1 routeSeq=1 player=p1 zombie=80 hpNow=2.0 targetHp=1.82 dmg=0.18 src=thump
+ts=24031 [BHZCore/Damage] HIT_APPLY schemaVersion=3 runtimeId=server-pair worldId=world-pair-server hitId=world-pair-server:structure:1 signalId=world-pair-server:structure:1 side=server zombie=80 eventCount=1 eventCountModel=per_callback
+ts=24032 [BHZCore/Damage] HEALTH_VERIFY schemaVersion=3 runtimeId=server-pair worldId=world-pair-server hitId=world-pair-server:structure:1 zombie=80 checkpoint=next_tick expected=1.82 observed=1.82 status=matched
+ts=24092 [BHZCore/Damage] HEALTH_VERIFY schemaVersion=3 runtimeId=server-pair worldId=world-pair-server hitId=world-pair-server:structure:1 zombie=80 checkpoint=retention expected=1.82 observed=1.82 status=matched
+BHZDebug sessionEnd schemaVersion=3 ts=24099 runtimeId=server-pair worldId=world-pair-server reason=main_menu
+BHZDebug sessionEnd schemaVersion=3 ts=25099 runtimeId=client-pair worldId=world-pair-client reason=disconnect

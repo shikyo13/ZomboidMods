@@ -1,0 +1,7 @@
+BHZDebug sessionStart ts=1000 version=2.2.5 pz=42.20.2 side=server logLevel=5 file=Lua/BHZDebug.log
+Format: ts=<getTimestampMs> [BHZCore/<category>] <message>
+ts=1010 [BHZCore/Config] RUNTIME_REFRESH side=server base=5.00 vehicleBase=15.00 mode=1
+ts=1100 [BHZCore/Thump] CALC thump side=server zombie=42 event=WorldSoundServerThumpPacket hp=2.000 hpAfter=1.938 damage=0.0625 target=[IsoDoor sprite=fixtures_doors_01_57 pos=100,200,0]
+ts=1101 [BHZCore/MP] SERVER_ROUTE_SEND zombie=42 seq=1 dmg=0.0625 src=thump
+ts=1110 [BHZCore/MP] SERVER_ROUTE_APPLY zombie=42 seq=1 dmg=0.0625 src=thump
+ts=1120 [BHZCore/Warning] WARN_OWNER_UNAVAILABLE severity=warn zombie=43 action=skip

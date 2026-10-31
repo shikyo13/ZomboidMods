@@ -1,0 +1,15 @@
+BHZDebug sessionStart schemaVersion=3 ts=31000 sessionId=session-route-auth runtimeId=server-route-auth worldId=world-route-auth segment=1 configRevision=1 version=2.2.7 pz=42.20.2 role=server side=server logLevel=5 file=Lua/BHZDebug-server.log reason=world_load
+ts=31001 [BHZCore/Environment] schemaVersion=3 pz=42.20.2 bhz=2.2.7 side=server
+ts=31002 [BHZCore/Sandbox] BHZ BaseDamage=18 VehicleBaseDamage=15 DamageMode=1
+ts=31003 [BHZCore/ZombieLore] Toughness=2 Speed=2
+ts=31004 [BHZCore/Mods] count=1 activeMods=[BarricadesHurtZombies]
+ts=31005 [BHZCore/Config] schemaVersion=3 configRevision=1 side=server base=18.00 mode=1
+ts=31006 [BHZCore/Events] schemaVersion=3 registered onWorldSound=true onTick=true onServerCommand=true
+ts=31010 [BHZCore/MP] SERVER_ROUTE_SEND schemaVersion=3 runtimeId=server-route-auth worldId=world-route-auth hitId=world-route-auth:structure:1 zombie=95 seq=1 dmg=0.1800 ownerPlayer=p1 src=thump severity=DEBUG
+ts=31011 [BHZCore/MP] SERVER_ROUTE_APPLY_AFTER_AUTH_RETURN schemaVersion=3 runtimeId=server-route-auth worldId=world-route-auth hitId=world-route-auth:structure:1 key=95:1 dmg=0.1800 hp=2.0000->1.8200 severity=DEBUG
+ts=31012 [BHZCore/Damage] HIT_APPLY schemaVersion=3 runtimeId=server-route-auth worldId=world-route-auth hitId=world-route-auth:structure:1 signalId=world-route-auth:structure:1 side=server zombie=95 eventCount=1 eventCountModel=per_callback
+ts=31013 [BHZCore/Damage] HEALTH_VERIFY schemaVersion=3 runtimeId=server-route-auth worldId=world-route-auth hitId=world-route-auth:structure:1 zombie=95 checkpoint=next_tick expected=1.82 observed=1.82 status=matched
+ts=31073 [BHZCore/Damage] HEALTH_VERIFY schemaVersion=3 runtimeId=server-route-auth worldId=world-route-auth hitId=world-route-auth:structure:1 zombie=95 checkpoint=retention expected=1.82 observed=1.82 status=matched
+ts=31080 [BHZCore/MP] SERVER_ROUTE_SEND schemaVersion=3 runtimeId=server-route-auth worldId=world-route-auth hitId=world-route-auth:structure:2 zombie=96 seq=2 dmg=0.1800 ownerPlayer=p2 src=thump severity=DEBUG
+ts=31081 [BHZCore/MP] SERVER_ROUTE_ALREADY_OBSERVED_AFTER_AUTH_RETURN schemaVersion=3 runtimeId=server-route-auth worldId=world-route-auth hitId=world-route-auth:structure:2 key=96:2 dmg=0.1800 hp=1.8200 targetHp=1.8200 severity=DEBUG
+BHZDebug sessionEnd schemaVersion=3 ts=31090 runtimeId=server-route-auth worldId=world-route-auth reason=main_menu

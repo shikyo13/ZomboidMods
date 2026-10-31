@@ -1,0 +1,2 @@
+BHZDebug sessionStart ts=50000 version=2.2.5 pz=42.20.2 side=client logLevel=5 file=Lua/BHZDebug-client.log
+ts=50010 [BHZCore/Thump] CALC thump side=client zombie=90 event=WorldSoundZombieThump hp=2.000 hpAfter=1.950 damage=0.0500 target=[IsoWindow sprite=fixture pos=700,800,0]

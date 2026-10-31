@@ -1,0 +1,4 @@
+BHZDebug sessionStart schemaVersion=3 ts=30000 sessionId=session-server-checkpoint runtimeId=server-checkpoint worldId=world-server-checkpoint segment=1 configRevision=1 version=2.2.7 pz=42.20.2 role=server side=server logLevel=5 file=Lua/BHZDebug-server.log reason=world_load
+ts=30001 [BHZCore/Environment] schemaVersion=3 pz=42.20.2 bhz=2.2.7 side=server
+ts=30002 [BHZCore/Sandbox] BHZ BaseDamage=18 VehicleBaseDamage=15 DamageMode=1
+ts=30003 [BHZCore/ZombieLore] Toughness=2 Speed=2
