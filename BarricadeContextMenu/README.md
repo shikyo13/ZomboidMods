@@ -41,6 +41,10 @@ It also fixes a vanilla bug in `ISBarricadeAction:isValid()` where `ItemType.HAM
 
 - ZeroTheAbsolute — Build 42 mod
 
+## Getting help
+
+Ask in [ZeroNexus Discord](https://discord.gg/P82Rt5xS6e) and include the Project Zomboid build you’re playing.
+
 ## License
 
 MIT
