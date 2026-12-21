@@ -18,13 +18,9 @@
 - Use `diff -rq` to verify Workshop matches dev before upload
 - Workshop uses `~/Zomboid/Workshop/{ModName}/` with workshop.txt, NOT `~/Zomboid/mods/`
 
-## Attribution
-- NEVER add Claude/AI attribution to commits, PRs, READMEs, or code comments
-- Attribution is disabled in ~/.claude/settings.json
-
 ## PZ Modding Rules
 - sandbox-options.txt VERSION must be 1 (hardcoded in PZ Java)
-- sandbox-options.txt ONLY in `42/media/` — never duplicate in `common/media/`
+- sandbox-options.txt ONLY in `42/media/` - never duplicate in `common/media/`
 - mod.info: only use recognized fields (name, id, description, versionMin, author, url, poster)
 - Kahlua2: no goto/labels, no bitwise ops, string.format("%d", nil) crashes
 - B42 folder structure: 42/ (build-specific), common/ (shared), root mod.info
